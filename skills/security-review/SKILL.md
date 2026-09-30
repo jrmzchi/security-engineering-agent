@@ -135,7 +135,20 @@ Final findings
    it, not a normal degraded case to silently retry. **`[V4 Batch 2]`
    Build the manifest through `tools/context_manifest/orchestrator.py`'s
    `produce_manifest()` rather than calling `producer.build_manifest()`
-   directly**. **`[V4 release]`** Pass the texts of the files in scope as
+   directly**. **`[V4 release hardening]` Use the supported command**,
+   from the kit's root:
+   `python -m tools.context_manifest.cli manifest --mode <QUICK|STANDARD|TARGETED> --sensitivity <level> [--domains a,b] [--factor-adjustment N --evidence "..."] --root <repository root> <file>...`.
+   It calls `produce_manifest()` with those files' texts as `scope_texts`
+   and prints `MANIFEST_OK` and a `manifest: <json>` line **only** once the
+   manifest is built, has passed the validator and the command is about
+   to exit 0. **A manifest is usable only from a command that exited 0
+   with `MANIFEST_OK`.** If a manifest command -- or any script of your own
+   that calls `produce_manifest()` -- exits non-zero, discard everything it
+   printed, even a manifest that looks complete, and run the supported
+   command. If that cannot produce one either, review without a manifest
+   and record that no validated manifest exists as a coverage gap. (DEEP
+   mode still passes `baseline_facts` through the Python API; the same
+   exit rule applies.) **`[V4 release]`** Pass the texts of the files in scope as
    `scope_texts`: `tools/context_manifest/signal_floor.py` then adds any
    domain the scope's explicit signals require. Today that is
    `web-security` for an ambient browser credential together with a
@@ -317,6 +330,10 @@ Final findings
 6. **Potential findings.** Draft findings using `templates/finding.md`.
 7. **Validation.** Every HIGH/CRITICAL candidate MUST go through
    `skills/security-validate` before being reported as confirmed.
+   **`[V4 release hardening]`** Its procedure is
+   `plays/finding-validation-procedure.md`: read that whole file before
+   validating any candidate. Reading only part of
+   `plays/finding-validation.md` does not apply the procedure.
    **`[V4 Batch 1]`** Before invoking it for a given candidate, check
    Evidence Reuse eligibility against `.security/feedback.json` per
    `plays/finding-validation.md`'s own "Feedback Learning — reusing a

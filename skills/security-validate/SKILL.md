@@ -6,8 +6,12 @@ description: Independently validate HIGH and CRITICAL candidate security finding
 # Security Validate
 
 Independently re-examine HIGH/CRITICAL candidate findings. Do not assume
-the reviewer (or scanner) is correct. Full procedure in
-`plays/finding-validation.md`.
+the reviewer (or scanner) is correct. **Before validating any candidate,
+read `plays/finding-validation-procedure.md` in full** -- the
+per-candidate procedure, the result states, the confidence and severity
+models and the HIGH/CRITICAL attack-path requirement, verbatim from
+`plays/finding-validation.md`, which holds the rest. The list below is
+only an index of that procedure, not a substitute for it.
 
 ## When to use
 

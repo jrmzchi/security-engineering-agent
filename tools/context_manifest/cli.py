@@ -9,6 +9,9 @@ mechanism exists to prevent).
 Usage:
     python -m tools.context_manifest.cli scope-coverage-check
     python -m tools.context_manifest.cli none-gate [--root DIR] FILE...
+    python -m tools.context_manifest.cli manifest --mode MODE --sensitivity LEVEL
+        [--domains a,b] [--factor-adjustment N] [--evidence TEXT]...
+        [--root DIR] FILE...
     (run from the kit's root; FILE paths are relative to DIR, the
     repository under review)
 
@@ -34,6 +37,14 @@ same shape:
         cannot be built or validated, the result is MANUAL_CHECK instead.
     2   MANUAL_CHECK -- the gate could not decide (a file unreadable, no
         files given, or the check failed); do the manual check instead.
+`manifest` ([V4 release hardening]) is the supported way to build a
+review's Context Manifest (skills/security-review step 1). It calls
+produce_manifest() with the files' texts as scope_texts, and prints
+`MANIFEST_OK` and `manifest: <json>` only after the manifest is built and
+has passed the validator; every line is assembled first and printed once,
+at the end, so a failure prints no manifest at all.
+    0   MANIFEST_OK -- the manifest line is usable.
+    2   MANIFEST_ERROR -- no usable manifest; nothing printed may be used.
 Only exit 0 permits the NONE stop. It prints no file contents. Each
 `unread: <path>: <why>` line names a given file the gate could not read.
 
@@ -114,9 +125,87 @@ def _none_gate(args) -> int:
     return {none_gate.STOP_NONE: 0, none_gate.TARGETED_EXCEPTION: 1}.get(action, 2)
 
 
+_MODES = ("QUICK", "STANDARD", "TARGETED")
+_LEVELS = ("NONE", "LOW", "MODERATE", "HIGH")
+
+
+def _manifest_args(args):
+    """Parse `manifest` arguments without argparse (whose -h/--help exits 0). Returns (options, files) or raises
+    ValueError with the reason."""
+    opts = {"root": ".", "domains": [], "factor_adjustment": 0, "evidence": []}
+    files = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--mode", "--sensitivity", "--domains", "--factor-adjustment", "--evidence", "--root"):
+            if i + 1 >= len(args):
+                raise ValueError(f"{a} needs a value")
+            v = args[i + 1]
+            if a == "--mode":
+                opts["mode"] = v
+            elif a == "--sensitivity":
+                opts["sensitivity"] = v
+            elif a == "--domains":
+                opts["domains"] = [d.strip() for d in v.split(",") if d.strip()]
+            elif a == "--factor-adjustment":
+                opts["factor_adjustment"] = int(v)
+            elif a == "--evidence":
+                opts["evidence"].append(v)
+            else:
+                opts["root"] = v
+            i += 2
+            continue
+        files.append(a)
+        i += 1
+    if opts.get("mode") not in _MODES:
+        raise ValueError(f"--mode must be one of {', '.join(_MODES)} (DEEP needs the Python API and baseline facts)")
+    if opts.get("sensitivity") not in _LEVELS:
+        raise ValueError(f"--sensitivity must be one of {', '.join(_LEVELS)}")
+    if not files:
+        raise ValueError("no files given: the manifest needs the change's files")
+    return opts, files
+
+
+def _manifest(args) -> int:
+    """[V4 release hardening] Build, validate and only then print the Context Manifest (see the module docstring)."""
+    try:
+        from . import orchestrator
+        from .validator import Classification
+        opts, files = _manifest_args(args)
+        texts, problems = none_gate.read_scope_texts(files, root=opts["root"])
+        unread = [x for x in problems if "cannot be decoded reliably" not in x]
+        if unread:
+            raise ValueError("files could not be read: " + "; ".join(unread))
+        res = orchestrator.produce_manifest(
+            review_mode=opts["mode"],
+            classification=Classification(sensitivity=opts["sensitivity"], implicated_domains=frozenset(opts["domains"])),
+            target_change_files=files,
+            scope_texts=texts,
+            factor_adjustment=opts["factor_adjustment"],
+            factors_evidence=opts["evidence"],
+        )
+        m = res.manifest
+        if not (isinstance(m.get("validity"), dict) and m["validity"].get("passed") is True):
+            raise ValueError("the manifest did not pass validation")
+        lines = ["MANIFEST_OK", f"producedBy: {res.produced_by}", f"jevOutcome: {res.jev_outcome}"]
+        lines += [f"reason: {r}" for r in res.audit.get("signalFloor", [])]
+        lines += [f"undecodable: {x}" for x in problems if x not in unread]
+        lines.append(f"manifest: {none_gate.manifest_line(m)}")
+        out = "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001 -- any failure: no manifest is printed
+        detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        print("MANIFEST_ERROR")
+        print(f"reason: {detail}")
+        print("No usable manifest: nothing from this command may be used.")
+        return 2
+    print(out)
+    return 0
+
+
 _COMMANDS = {
     "scope-coverage-check": lambda args: _scope_coverage_check(),
     "none-gate": _none_gate,
+    "manifest": _manifest,
 }
 
 

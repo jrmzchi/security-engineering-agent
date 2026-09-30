@@ -3,6 +3,12 @@
 Authoritative procedure for `skills/security-validate`, and the shared
 confidence/severity models used across every other play.
 
+**`[V4 release hardening]`** The sections from "Purpose" through "Attack
+path requirement (HIGH/CRITICAL)" are also in
+`plays/finding-validation-procedure.md`, verbatim: the short entry that
+every validation reads in full before it starts. Change them in both
+places; a test keeps the two identical.
+
 ## Purpose
 
 The validator does not assume the reviewer (or a scanner) is correct. For
