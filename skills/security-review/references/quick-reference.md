@@ -26,4 +26,4 @@ a fast triage aid, not a substitute for reading the play.
 | `package.json`/`requirements.txt`/`*.csproj`/lockfiles changed | `plays/dependency-security.md` |
 | API keys, tokens, connection strings, private keys in code or config | `plays/secrets-security.md` |
 | `DEBUG=true`, verbose error pages, directory browsing, exposed backups | `plays/configuration-security.md` |
-| A candidate is HIGH/CRITICAL and needs independent confirmation | `plays/finding-validation.md` |
+| A candidate is HIGH/CRITICAL and needs independent confirmation | `plays/finding-validation-procedure.md` (read in full), then `plays/finding-validation.md` |

@@ -85,7 +85,8 @@ Generate final report
 9. **Send HIGH/CRITICAL to validator.** Every HIGH/CRITICAL candidate
    goes to `agents/security-validator.md` (`skills/security-validate`)
    before being reported as confirmed — see
-   `plays/finding-validation.md`.
+   `plays/finding-validation.md`; the validator reads
+   `plays/finding-validation-procedure.md` in full first.
 10. **Identify chained vulnerabilities.** See "Vulnerability chaining" in
     `plays/finding-validation.md` for the core concept, and
     `plays/attack-chain-analysis.md` for the structured record (chain

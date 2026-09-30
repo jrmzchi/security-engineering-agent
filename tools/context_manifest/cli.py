@@ -37,6 +37,9 @@ same shape:
         cannot be built or validated, the result is MANUAL_CHECK instead.
     2   MANUAL_CHECK -- the gate could not decide (a file unreadable, no
         files given, or the check failed); do the manual check instead.
+Only exit 0 permits the NONE stop. It prints no file contents. Each
+`unread: <path>: <why>` line names a given file the gate could not read.
+
 `manifest` ([V4 release hardening]) is the supported way to build a
 review's Context Manifest (skills/security-review step 1). It calls
 produce_manifest() with the files' texts as scope_texts, and prints
@@ -45,8 +48,9 @@ has passed the validator; every line is assembled first and printed once,
 at the end, so a failure prints no manifest at all.
     0   MANIFEST_OK -- the manifest line is usable.
     2   MANIFEST_ERROR -- no usable manifest; nothing printed may be used.
-Only exit 0 permits the NONE stop. It prints no file contents. Each
-`unread: <path>: <why>` line names a given file the gate could not read.
+The MANIFEST_OK / MANIFEST_ERROR line is the signal to trust: a pipe in
+the caller's command can hide the exit code. Like produce_manifest(), it
+uses Jev (one network call) when TYPESAFE_API_KEY is set.
 
 """
 

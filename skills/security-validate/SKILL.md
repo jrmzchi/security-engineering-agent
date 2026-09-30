@@ -11,7 +11,8 @@ read `plays/finding-validation-procedure.md` in full** -- the
 per-candidate procedure, the result states, the confidence and severity
 models and the HIGH/CRITICAL attack-path requirement, verbatim from
 `plays/finding-validation.md`, which holds the rest. The list below is
-only an index of that procedure, not a substitute for it.
+only an index of that procedure, not a substitute for it. Proof-of-concept
+work stays inside that play's "Safe testing and validation boundaries".
 
 ## When to use
 

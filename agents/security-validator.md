@@ -26,7 +26,13 @@ it.
 Full procedure, the CONFIRMED/REJECTED/NEEDS_VERIFICATION result model,
 the confidence and severity models, and a worked example, are all in
 `plays/finding-validation.md` — this role follows that play directly and
-does not maintain a separate copy of it.
+does not maintain a separate copy of it. **`[V4 release hardening]`
+Before validating any candidate, read
+`plays/finding-validation-procedure.md` in full**: the play's procedure
+sections, verbatim, from "Purpose" through the HIGH/CRITICAL attack-path
+requirement. Reading only part of `plays/finding-validation.md` does not
+apply the procedure. Proof-of-concept work stays inside that play's
+"Safe testing and validation boundaries".
 
 ## Goal
 

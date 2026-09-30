@@ -35,8 +35,11 @@ def _flat(text):
 
 
 def _run(args):
+    # hermetic: no TYPESAFE_API_KEY, so produce_manifest() never builds a Jev client (review m1)
+    env = {k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}
     out = io.StringIO()
-    with redirect_stdout(out):
+    with redirect_stdout(out), mock.patch.dict(os.environ, env, clear=True), \
+            mock.patch("tools.context_manifest.jev_client.JevClient", side_effect=AssertionError("Jev client built")):
         code = cli.main(["manifest", *args])
     return code, out.getvalue()
 
@@ -137,6 +140,15 @@ class ValidationEntryTests(unittest.TestCase):
                 self.assertIn(step, self.ENTRY)
         self.assertLess(len(self.ENTRY), 20000)
         self.assertLess(len(self.ENTRY), len(self.PLAY) / 2)
+
+    def test_every_validator_path_requires_the_entry(self):
+        # review M1: the independent validator role and its wrappers, not only the skills
+        for parts, phrase in ((("agents", "security-validator.md"), "Before validating any candidate, read `plays/finding-validation-procedure.md` in full"),
+                              (("integrations", "claude", "agents", "security-validator.md"), "plays/finding-validation-procedure.md"),
+                              (("agents", "security-team-lead.md"), "the validator reads `plays/finding-validation-procedure.md` in full first"),
+                              (("skills", "security-review", "references", "quick-reference.md"), "`plays/finding-validation-procedure.md` (read in full)")):
+            with self.subTest(file="/".join(parts)):
+                self.assertIn(phrase, _flat(_read(*parts)))
 
     def test_the_skills_require_reading_the_entry_in_full(self):
         sv = _flat(_read("skills", "security-validate", "SKILL.md"))

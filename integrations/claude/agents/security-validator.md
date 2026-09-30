@@ -6,7 +6,8 @@ tools: Read, Grep, Glob, Bash
 
 Follow `agents/security-validator.md` exactly — that file is the
 authoritative role definition, pointing to `plays/finding-validation.md`
-for the full procedure, the CONFIRMED/REJECTED/NEEDS_VERIFICATION
+(and first to `plays/finding-validation-procedure.md`, which that file
+requires reading in full before validating) for the full procedure, the CONFIRMED/REJECTED/NEEDS_VERIFICATION
 result model, and the confidence/severity models. This file only adapts
 it to Claude Code's subagent mechanism; it does not restate or
 duplicate that procedure — in particular, do not copy the worked
