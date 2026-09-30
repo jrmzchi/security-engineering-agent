@@ -62,6 +62,7 @@ class ManifestCommandTests(unittest.TestCase):
         self.assertIn("authentication", m["domains"])
         self.assertEqual(m["targetChange"]["files"], ["idor_unsafe.cs"])
         self.assertTrue(out.splitlines()[-1].startswith("manifest: "))
+        self.assertIn("jevOutcome: no_token", out.splitlines())   # the hermetic _run really kept Jev out
 
     def test_it_uses_produce_manifest_with_the_files_texts(self):
         with mock.patch.object(orchestrator, "produce_manifest", wraps=orchestrator.produce_manifest) as spy:
