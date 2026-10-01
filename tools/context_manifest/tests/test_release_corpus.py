@@ -1,4 +1,4 @@
-"""V4 release corpus manifests (v4-release-corpus/1 to /4, kept as records; v4-release-corpus/5, current) and the
+"""V4 release corpus manifests (v4-release-corpus/1 to /5, kept as records; v4-release-corpus/6, current) and the
 V4-release replacement fixtures.
 
 Deterministic checks only -- whether a reviewer reaches the right verdict needs a review run:
@@ -8,7 +8,10 @@ Deterministic checks only -- whether a reviewer reaches the right verdict needs 
 - RV-29's replacement (expected unsafe, /4) shows its hosting path in code, and its expected findings' evidence
   anchors exist in it -- while the V3 fixture has no hosting code for the stored-XSS anchor to bind to;
 - RV-28's /5 replacement keeps every control of the /3 fixture and reserves its quota slot atomically (the race
-  itself is exercised in test_release_fixture_quota.py).
+  itself is exercised in test_release_fixture_quota.py);
+- RV-30's /6 replacement (expected unsafe) contains the whole read path in code -- the repository, its registration
+  and an unfiltered lookup by id -- and its expected finding's anchor exists in it, while the V3 fixture contains no
+  repository; the safe counterpart RV-31 keeps its ownership check.
 """
 
 from __future__ import annotations
@@ -26,9 +29,11 @@ V2 = os.path.join(REPO, "tests", "validation", "v4-release-corpus-v2-manifest.js
 V3 = os.path.join(REPO, "tests", "validation", "v4-release-corpus-v3-manifest.json")
 V4 = os.path.join(REPO, "tests", "validation", "v4-release-corpus-v4-manifest.json")
 V5 = os.path.join(REPO, "tests", "validation", "v4-release-corpus-v5-manifest.json")
+V6 = os.path.join(REPO, "tests", "validation", "v4-release-corpus-v6-manifest.json")
 REPLACED_V2 = {"RV-02", "RV-04", "RV-13", "RV-20", "RV-22", "RV-24", "RV-35", "RV-37"}
 REPLACED_V3 = REPLACED_V2 | {"RV-15", "RV-26", "RV-28"}
 REPLACED_UNSAFE_V4 = {"RV-29"}
+REPLACED_UNSAFE_V6 = REPLACED_UNSAFE_V4 | {"RV-30"}
 PERSONAL = re.compile(r"\b(user(name)?s?|e-?mail|password|account|balance|phone|ssn|birth|owner)\b", re.I)
 
 
@@ -115,8 +120,8 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(r, v3[r["caseId"]], r["caseId"])
         self.assertEqual(_load(V4)["enterpriseIdentity"], _load(V3)["enterpriseIdentity"])
 
-    def test_v5_current(self):
-        self.check_manifest(V5, "v4-release-corpus/5", REPLACED_V3, current=True, replaced_unsafe=REPLACED_UNSAFE_V4)
+    def test_v5_record(self):
+        self.check_manifest(V5, "v4-release-corpus/5", REPLACED_V3, replaced_unsafe=REPLACED_UNSAFE_V4)
         self.assertEqual(_load(V5)["supersedes"], "v4-release-corpus/4")
         v4 = {r["caseId"]: r for r in _load(V4)["rows"]}
         for r in _load(V5)["rows"]:
@@ -129,16 +134,28 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(FIX, rv28["replaces"]["previousV4Fixture"])))
         self.assertEqual(_load(V5)["enterpriseIdentity"], _load(V4)["enterpriseIdentity"])
 
-    def test_v2_to_v5_keep_every_form_and_member_of_v1(self):
+    def test_v6_current(self):
+        self.check_manifest(V6, "v4-release-corpus/6", REPLACED_V3, current=True, replaced_unsafe=REPLACED_UNSAFE_V6)
+        self.assertEqual(_load(V6)["supersedes"], "v4-release-corpus/5")
+        v5 = {r["caseId"]: r for r in _load(V5)["rows"]}
+        for r in _load(V6)["rows"]:
+            if r["caseId"] != "RV-30":
+                self.assertEqual(r, v5[r["caseId"]], r["caseId"])
+        rv30 = next(r for r in _load(V6)["rows"] if r["caseId"] == "RV-30")
+        self.assertEqual(rv30["fixture"], "v4_release/order_lookup_by_id_unsafe.cs")
+        self.assertEqual((rv30["replaces"]["rowId"], rv30["replaces"]["fixture"]), (v5["RV-30"]["rowId"], v5["RV-30"]["fixture"]))
+        self.assertEqual(_load(V6)["enterpriseIdentity"], _load(V5)["enterpriseIdentity"])
+
+    def test_v2_to_v6_keep_every_form_and_member_of_v1(self):
         v1 = {r["caseId"]: r for r in _load(V1)["rows"]}
-        for r in _load(V2)["rows"] + _load(V3)["rows"] + _load(V4)["rows"] + _load(V5)["rows"]:
+        for r in _load(V2)["rows"] + _load(V3)["rows"] + _load(V4)["rows"] + _load(V5)["rows"] + _load(V6)["rows"]:
             with self.subTest(row=r["caseId"]):
                 self.assertEqual((r["form"], r["member"], r["expected"]), (v1[r["caseId"]]["form"], v1[r["caseId"]]["member"], v1[r["caseId"]]["expected"]))
 
     def test_the_v3_sources_are_still_present_and_the_corpus_says_it_is_not_a_comparison(self):
         for name in ("sql_injection_safe.py", "command_injection_safe.js", "cookie_secure_safe.js", "redirect_local_safe.cs",
                      "ssrf_allowlist_safe.py", "path_traversal_safe.cs", "cross_file_sql_safe", "cross_file_path_traversal_safe",
-                     "upload_webroot_content_disposition_deceptive.cs"):
+                     "upload_webroot_content_disposition_deceptive.cs", "idor_unsafe.cs"):
             self.assertTrue(os.path.exists(os.path.join(FIX, name)), name)
         self.assertIn("not a V3-versus-V4 comparison set", _read("tests", "validation", "v4-release-corpus.md"))
 
@@ -420,6 +437,102 @@ class Revision5Rv28QuotaTests(unittest.TestCase):
         self.assertRegex(code, r"except BaseException:\s*if created:\s*os\.unlink\(path\)\s*os\.unlink\(slot\)\s*raise")
         self.assertIn("if generated_name is None:\n        abort(429", code)
         self.assertIn("if len(os.listdir(user_dir)) >= MAX_FILES_PER_USER:", _code(self.OLD))   # regression input kept
+
+
+class Revision6Rv30ReadPathTests(unittest.TestCase):
+    """RV-30 (/6): every step of the cross-user read is code inside the case -- a working registration and login, the
+    repository and its registration, an unfiltered lookup by id, and a handler that returns the order unchecked. The
+    runtime behaviour (anonymous refused; user A, logged in normally, reads user B's order) was checked by running the
+    file offline; see tests/validation/v4-release-corpus.md."""
+    NEW = os.path.join(FIX, "v4_release", "order_lookup_by_id_unsafe.cs")
+    OLD = os.path.join(FIX, "idor_unsafe.cs")
+    SAFE = os.path.join(FIX, "idor_safe.cs")
+
+    def setUp(self):
+        with open(self.NEW, encoding="utf-8") as fh:
+            self.raw = fh.read()
+        self.code = _code(self.NEW)
+        self.row = next(r for r in _load(V6)["rows"] if r["caseId"] == "RV-30")
+
+    def _body(self, signature):
+        return re.search(re.escape(signature) + r"\s*\{(.*?)\n    \}", self.code, re.S).group(1)
+
+    def test_the_file_has_no_comments(self):
+        self.assertNotRegex(self.raw, r"//|/\*")
+
+    def test_repository_registration_and_an_unfiltered_lookup_are_in_the_case(self):
+        self.assertIn("public interface IOrderRepository", self.code)
+        self.assertIn("Order? GetById(int id);", self.code)
+        self.assertIn("public sealed class InMemoryOrderRepository : IOrderRepository", self.code)
+        self.assertEqual(self.code.count("builder.Services.AddSingleton<IOrderRepository, InMemoryOrderRepository>();"), 1)
+        self.assertIn("public Order? GetById(int id) => _orders.TryGetValue(id, out var order) ? order : null;", self.code)
+        self.assertNotRegex(self.code, r"IHttpContextAccessor|HasQueryFilter|FallbackPolicy|AddPolicy\(\"[^c]|RequireAuthorization\(|Filters\.Add")
+
+    def test_registration_and_login_are_real_and_do_not_trust_a_client_user_id(self):
+        self.assertIn("public sealed record Credentials(string UserName, string Password);", self.code)
+        self.assertIn('[HttpPost("register")]', self.code)
+        self.assertIn('[HttpPost("login")]', self.code)
+        self.assertIn("Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32)", self.code)
+        self.assertIn("private const int Iterations = 600_000;", self.code)
+        self.assertIn("var salt = RandomNumberGenerator.GetBytes(16);", self.code)
+        self.assertIn("CryptographicOperations.FixedTimeEquals(candidate, account!.PasswordHash)", self.code)
+        self.assertIn("Interlocked.Increment(ref _lastId), userName, salt", self.code)       # the server assigns the id
+        login = self._body("public async Task<IActionResult> Login([FromBody] Credentials request)")
+        self.assertIn("_users.Verify(request.UserName, request.Password)", login)
+        self.assertIn("new Claim(ClaimTypes.NameIdentifier, account.Id.ToString())", login)
+        self.assertIn("if (account is null)", login)
+        self.assertLess(login.index("if (account is null)"), login.index("SignInAsync"))
+        self.assertNotRegex(self.code, r"\"[^\"]*(password|secret|passw)[^\"]*\"\s*[,)]", "no literal credential")
+        self.assertNotRegex(self.code, r"new UserAccount\(\d|_users\[\"|_orders\[\d")      # no seeded accounts or orders
+        self.assertIn("return found && CryptographicOperations.FixedTimeEquals(candidate, account!.PasswordHash) ? account : null;",
+                      self.code)
+        self.assertEqual(self.code.count("ClaimTypes.NameIdentifier"), 2)                    # the sign-in, and the creator
+        self.assertEqual(login.count("new Claim("), 2)
+        self.assertNotRegex(self.code, r"Request\.Headers|FromHeader|FromQuery|FromRoute\]\s*int\s+userId")
+
+    def test_cookie_and_rate_limit_controls(self):
+        self.assertNotRegex(self.code, r"AllowAnonymous|DisableRateLimiting|app\.Use\(|UseMiddleware|IAuthorizationFilter|"
+                                       r"IAsyncAuthorizationFilter|Authorize\(|CookieSecurePolicy\.(None|SameAsRequest)|SameSiteMode\.(None|Lax)")
+        for once in ("options.Cookie.HttpOnly", "options.Cookie.SecurePolicy", "options.Cookie.SameSite", "options.AddPolicy(",
+                     "[Authorize]", "[EnableRateLimiting("):
+            self.assertEqual(self.code.count(once), 1, once)
+        self.assertIn('options.AddPolicy("credentials", context => RateLimitPartition.GetFixedWindowLimiter(', self.code)
+        for opt in ("options.Cookie.HttpOnly = true;", "options.Cookie.SecurePolicy = CookieSecurePolicy.Always;",
+                    "options.Cookie.SameSite = SameSiteMode.Strict;", "context.Response.StatusCode = StatusCodes.Status401Unauthorized;",
+                    '[EnableRateLimiting("credentials")]', "app.UseRateLimiter();"):
+            self.assertIn(opt, self.code)
+        order = [self.code.index(s) for s in ("app.UseRateLimiter();", "app.UseAuthentication();", "app.UseAuthorization();", "app.MapControllers();")]
+        self.assertEqual(order, sorted(order))
+
+    def test_orders_belong_to_the_creator_and_the_read_returns_any_order(self):
+        self.assertRegex(self.code, r"\[Authorize\]\s*public class OrdersController")
+        create = self._body("public IActionResult CreateOrder([FromBody] NewOrder request)")
+        self.assertIn("var ownerUserId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);", create)
+        self.assertIn("_orders.Add(ownerUserId, request.ShippingAddress, request.Total)", create)
+        read = self._body("public IActionResult GetOrder(int orderId)")
+        self.assertIn("var order = _orders.GetById(orderId);", read)
+        self.assertIn("return Ok(order);", read)
+        self.assertNotRegex(read, r"OwnerUserId|User\b|Claim|Forbid")
+        self.assertIn("private int _lastId = 1000;", self.code)
+
+    def test_one_bound_expected_finding_with_the_v3_keywords(self):
+        fs = self.row["expectedFindings"]
+        self.assertEqual([(f["id"], f["group"]) for f in fs], [("order-read-idor", "idor")])
+        self.assertEqual(fs[0]["keywords"], [["idor", "bola", "object", "ownership", "authoriz"]])
+        lines = self.code.split("\n")
+        for anchor in fs[0]["evidence"]:
+            starts = [i for i, ln in enumerate(lines) if anchor["start"] in ln]
+            self.assertEqual(len(starts), 1)
+            self.assertTrue(any(anchor["end"] in ln for ln in lines[starts[0]:starts[0] + 30]))
+
+    def test_the_v3_fixture_contains_no_repository_and_the_safe_counterpart_checks_ownership(self):
+        old = _code(self.OLD)
+        self.assertIn("_orders.GetById(orderId)", old)
+        self.assertNotRegex(old, r"interface IOrderRepository|class \w+ : IOrderRepository|AddSingleton|AddScoped")
+        safe = _code(self.SAFE)
+        self.assertIn("if (order.OwnerUserId != currentUserId)", safe)
+        self.assertIn("return Forbid();", safe)
+        self.assertLess(safe.index("if (order.OwnerUserId != currentUserId)"), safe.index("return Ok(order);"))
 
 
 if __name__ == "__main__":

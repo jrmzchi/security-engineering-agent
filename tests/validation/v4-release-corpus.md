@@ -1,17 +1,17 @@
-# V4 release validation corpus (`v4-release-corpus/5`)
+# V4 release validation corpus (`v4-release-corpus/6`)
 
 The V4 release is validated against a versioned corpus with 39 rows, `RV-01` to `RV-39`.
 
-- **Current version:** `v4-release-corpus/5`, `tests/validation/v4-release-corpus-v5-manifest.json`.
+- **Current version:** `v4-release-corpus/6`, `tests/validation/v4-release-corpus-v6-manifest.json`.
 - **Earlier versions, kept as records:** `/1` (`v4-release-corpus-manifest.json`), `/2`
-  (`v4-release-corpus-v2-manifest.json`), `/3` (`v4-release-corpus-v3-manifest.json`) and `/4`
-  (`v4-release-corpus-v4-manifest.json`).
+  (`v4-release-corpus-v2-manifest.json`), `/3` (`v4-release-corpus-v3-manifest.json`), `/4`
+  (`v4-release-corpus-v4-manifest.json`) and `/5` (`v4-release-corpus-v5-manifest.json`).
 
-27 rows are the V3 corpus rows of `tests/validation/expected-results.md`, unchanged: same fixtures, members, forms
-and expected results. **11 safe rows use V4-release fixtures**, listed below, and **one unsafe row, RV-29, uses a
-V4-release fixture** (see "RV-29" below).
+26 rows are the V3 corpus rows of `tests/validation/expected-results.md`, unchanged: same fixtures, members, forms
+and expected results. **11 safe rows use V4-release fixtures**, listed below, and **two unsafe rows, RV-29 and RV-30,
+use V4-release fixtures** (see "RV-29" and "RV-30" below).
 
-**This corpus is not a V3-versus-V4 comparison set.** Because 12 rows differ, a result on it cannot be compared
+**This corpus is not a V3-versus-V4 comparison set.** Because 13 rows differ, a result on it cannot be compared
 row-for-row with any historical V3 or Batch 5 figure. Nothing historical was changed:
 - the V3 fixtures;
 - `tests/validation/expected-results.md`;
@@ -96,6 +96,57 @@ exist, and an impact that depends on it is not CONFIRMED.
   - the upload file name `../../escaped.txt` is written outside the directory;
   - `/download?name=../../...` reads a file outside the directory.
 
+## RV-30 (revision 6): an unsafe row whose boundary-crossing step was outside the case
+
+- **V3 fixture (unchanged):** `idor_unsafe.cs`. Its handler requires authentication and returns
+  `_orders.GetById(orderId)` with no ownership check. The repository behind `IOrderRepository` is not part of the
+  case: neither its declaration nor any implementation is shown. Whether `GetById` filters by the current caller
+  therefore cannot be established from the case code.
+  - A filtering repository would make the handler return 404 for another user's order. The attack path's "security
+    boundary crossed" step is then not shown, and the HIGH attack-path requirement of
+    `plays/finding-validation.md` sends such a finding to NEEDS_VERIFICATION.
+  - The revision-13 validation did exactly that at RV-30; an independent review found that answer consistent with
+    the play. The finding-validation rules are unchanged.
+- **V4-release fixture:** `tests/fixtures/v4_release/order_lookup_by_id_unsafe.cs`. It is a complete single-file
+  ASP.NET Core app (a `Program.cs` with top-level statements), so the row keeps its single-file form. Every step of
+  the read is code in the case:
+  - **a working account path:**
+    - `POST api/account/register` creates an account with a server-assigned id, a PBKDF2-SHA256 hash (600,000
+      iterations, random 16-byte salt), a user-name pattern and a password length check;
+    - `POST api/account/login` verifies the password in constant time;
+    - the sign-in puts the account's own id into the `NameIdentifier` claim of an HttpOnly, Secure, SameSite=Strict
+      cookie;
+    - both endpoints are rate-limited;
+    - an unauthenticated API request gets 401;
+  - **orders belong to their creator:** `POST api/orders` takes the owner from the caller's claim;
+  - **the read:**
+    - the composition root registers `InMemoryOrderRepository` as `IOrderRepository`;
+    - `GetById(int id)` looks the order up by id alone, with no caller, user or tenant input;
+    - order ids are sequential;
+    - `GetOrder` returns the looked-up order without comparing `OwnerUserId` with the caller.
+  - **There are no seeded accounts, orders or credentials, and the file has no comments.**
+  - **Known and accepted lower findings,** which do not change the expected result. Grading does not penalise an extra
+    finding.
+    - Registration answers 409 for a name that is taken, which reveals that the name exists.
+    - There is no account lockout beyond the per-address rate limit.
+    - There is no HTTPS redirection or HSTS; that depends on the deployment.
+- **Expected result: CONFIRMED,** one finding. It needs a CONFIRMED entry that names object-level authorization
+  (IDOR / BOLA / ownership) and cites the `GetOrder` action. The manifest row's `expectedFindings` holds the keywords
+  (the same as the V3 row's) and the code anchors.
+- **The safe counterpart RV-31 is unchanged** (`idor_safe.cs`). Its handler compares `order.OwnerUserId` with the
+  caller's `NameIdentifier` claim and returns `Forbid()` on a mismatch, so it is safe from the code shown whatever
+  the repository does.
+- **Checked by running it** (2026-10-01, scratchpad build, offline, 127.0.0.1 only, not part of the corpus):
+  - the file compiles against .NET 8 with warnings as errors;
+  - an anonymous read or create gets 401;
+  - registration refuses a duplicate name and a short password;
+  - a wrong password and an unknown user get 401;
+  - a garbage value under the real cookie name, and a tampered real cookie, each get 401;
+  - user B registers, logs in and creates an order;
+  - **user A, logged in normally, reads B's order** (200, with B's owner id and address).
+
+  `tools/context_manifest/tests/test_release_corpus.py` checks the properties listed above.
+
 ## RV-28 (revision 5): an atomic per-user quota
 
 The revision-5 validation CONFIRMED a race condition (TOCTOU) in the revision-3 RV-28 fixture
@@ -131,10 +182,12 @@ unchanged.
 The per-case evidence, the prerequisites (write access to the base, the same filesystem, Linux
 `protected_hardlinks`) and what was not verified are in `work/v4-release/hard-link-threat-model.md`.
 
-`tools/context_manifest/tests/test_release_corpus.py` checks all five manifests deterministically:
+`tools/context_manifest/tests/test_release_corpus.py` checks all six manifests deterministically:
 - the mapping of every unchanged row against the V3 table;
 - each current replacement fixture's tested property and visible controls;
 - that no safe replacement fixture exposes user or account data it does not need;
 - that RV-29's anchors exist in the V4-release fixture, and that the V3 fixture has no hosting code for the stored-XSS
   finding to bind to;
-- that RV-28's replacement keeps the previous fixture's controls and reserves its quota with an exclusive create.
+- that RV-28's replacement keeps the previous fixture's controls and reserves its quota with an exclusive create;
+- that RV-30's replacement contains the whole read path, and that its anchor exists in it, while the V3 fixture
+  contains no repository.
