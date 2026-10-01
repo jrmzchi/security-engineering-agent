@@ -69,7 +69,8 @@ def unit_config():
     return {"version": L.CONFIG_VERSION, "kitSha256": "c" * 64,
             "interpreter": {"version": "3.13.15 (x)", "files": {closure.STDLIB_ZIP: "1" * 64, "python.exe": "2" * 64}},
             "tree": {"planCommit": "f" * 40, "run": {n: "3" * 64 for n in L.RUN_FILES},
-                     "plan": {f"tools/{p}/m.py": "4" * 64 for p in L.PLAN_PACKAGES}},
+                     "plan": dict({f"tools/{p}/m.py": "4" * 64 for p in L.PLAN_PACKAGES},
+                                  **{m: "4" * 64 for m in L.PLAN_MODULES})},
             "cli": {"version": "2.1.282 (Claude Code)", "executables": {"which": "5" * 64}},
             "corpus": {"manifest": "tests/validation/v4-release-corpus-v6-manifest.json", "version": L.CORPUS_VERSION,
                        "sha256": "d" * 64},
@@ -116,6 +117,8 @@ class ConfigShape(unittest.TestCase):
         c = unit_config(); del c["tree"]["plan"]["tools/feedback_store/m.py"]; bad.append(c)
         c = unit_config(); c["tree"]["plan"]["tools/other/m.py"] = "4" * 64; bad.append(c)
         c = unit_config(); c["tree"]["plan"]["tools/context_manifest/tests/t.py"] = "4" * 64; bad.append(c)
+        c = unit_config(); del c["tree"]["plan"]["tools/secret_heuristic.py"]; bad.append(c)
+        c = unit_config(); c["tree"]["plan"]["tools/other.py"] = "4" * 64; bad.append(c)
         c = unit_config(); c["tree"]["planCommit"] = "HEAD"; bad.append(c)
         c = unit_config(); c["cli"]["executables"] = {}; bad.append(c)
         c = unit_config(); c["cli"]["version"] = ""; bad.append(c)
@@ -486,6 +489,8 @@ class LauncherProcess(unittest.TestCase):
                 fh.write("")
         with open(os.path.join(self.plan, "tools", "batch5_measurement", "cohort3.py"), "w") as fh:
             fh.write(FAKE_COHORT3)
+        with open(os.path.join(self.plan, "tools", "secret_heuristic.py"), "w") as fh:
+            fh.write("# stand-in\n")
         self.repo = os.path.join(self.d, "repo")
         os.makedirs(self.repo)
         self.env = dict({k: v for k, v in os.environ.items()

@@ -50,12 +50,14 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
         else:
             with open(dest, "wb") as fh:
                 fh.write(git(release, "show", f"{commit}:work/v4-release/relval/{name}"))
-    tar = git(planning, "archive", "--format=tar", plan_commit, "--", *[f"tools/{p}" for p in relval.PLAN_PACKAGES])
+    tar = git(planning, "archive", "--format=tar", plan_commit, "--",
+              *[f"tools/{p}" for p in relval.PLAN_PACKAGES], *relval.PLAN_MODULES)
     with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
         for m in tf.getmembers():
             parts = m.name.split("/")
-            if m.isfile() and len(parts) == 3 and parts[0] == "tools" and parts[1] in relval.PLAN_PACKAGES \
-                    and parts[2].endswith(".py"):
+            if m.isfile() and (m.name in relval.PLAN_MODULES or (
+                    len(parts) == 3 and parts[0] == "tools" and parts[1] in relval.PLAN_PACKAGES
+                    and parts[2].endswith(".py"))):
                 dest = os.path.join(plan, *parts)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "wb") as fh:

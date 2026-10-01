@@ -58,6 +58,7 @@ REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
 RUN_FILES = ("caseval.py", "caseresult.py", "relman.py", "relval.py", "closure.py", "nonewf.py", "realuse5.py",
              "realuse5-protocol.json", "realuse5-r5-review-prompt.md")
 PLAN_PACKAGES = ("batch25_measurement", "batch5_measurement", "context_manifest", "feedback_store")
+PLAN_MODULES = ("tools/secret_heuristic.py",)        # top-level modules the packages import (`from .. import`)
 FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERSION", "CASEVAL_ONLY", "CASEVAL_CANARY",
                  "CASEVAL_INPUT_PINS", "CASEVAL_INPUT_PINS_SHA256", "RELVAL_KIT_SHA256", "NONEWF_BASE",
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
@@ -107,10 +108,13 @@ def config_problems(cfg, need_pins=True):
     if not _pins_ok(t.get("run")) or sorted(t["run"]) != sorted(RUN_FILES):
         out.append(f"run tree must pin exactly {list(RUN_FILES)}")
     plan = t.get("plan")
+    pkg_files = [k for k in plan if k not in PLAN_MODULES] if isinstance(plan, dict) else []
     if not _pins_ok(plan) or not all(re.fullmatch(r"tools/(%s)/[A-Za-z0-9_]+\.py" % "|".join(PLAN_PACKAGES), k)
-                                     for k in plan) \
-            or not {p for p in PLAN_PACKAGES} == {k.split("/")[1] for k in plan}:
-        out.append("plan tree must pin top-level modules of exactly the channel packages")
+                                     for k in pkg_files) \
+            or set(PLAN_PACKAGES) != {k.split("/")[1] for k in pkg_files} \
+            or not set(PLAN_MODULES) <= set(plan):
+        out.append("plan tree must pin the top-level modules of exactly the channel packages, and "
+                   f"{list(PLAN_MODULES)}")
     if not isinstance(t.get("planCommit"), str) or not re.fullmatch(r"[0-9a-f]{40}", t.get("planCommit") or ""):
         out.append("planCommit")
     c = cfg.get("cli") if isinstance(cfg.get("cli"), dict) else {}

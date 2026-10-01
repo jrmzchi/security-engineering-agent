@@ -29,7 +29,7 @@ The rule is implemented in `work/v4-release/relval/` (`relval.py`, `closure.py`)
 |---|---|---|---|
 | interpreter | embedded CPython 3.13.15 with its `python313._pth`: isolated mode, no `site`, no user site, no `.pth` files; PYTHONPATH and the current directory are ignored | a local directory | `sys.version`, plus every file of the directory by raw sha256, standard-library zip included |
 | `<R>/run` | `caseval.py`, `caseresult.py`, `nonewf.py`, `realuse5.py` (all **unchanged** from revision 13), `relman.py` (changed, see below), `relval.py`, `closure.py`, and two local-only RU-3 files | `git show <product commit>:work/v4-release/relval/…`; the local files from a local directory | the exact file list, LF-normalised sha256 |
-| `<R>/plan` | the top-level modules of `tools/{batch25_measurement, batch5_measurement, context_manifest, feedback_store}`, tests excluded | `git archive` of a pinned planning commit | the exact file list, LF-normalised sha256 |
+| `<R>/plan` | the top-level modules of `tools/{batch25_measurement, batch5_measurement, context_manifest, feedback_store}`, tests excluded, and `tools/secret_heuristic.py`, which they import | `git archive` of a pinned planning commit | the exact file list, LF-normalised sha256 |
 | `<base>/kit` | the product kit | `git archive` of the product commit (the existing export function) | `kitSha256`, re-checked at every command and by relman before every import |
 
 **Why only these trees can run.**
