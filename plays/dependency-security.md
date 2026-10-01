@@ -6,7 +6,10 @@ Authoritative procedure for `skills/dependency-audit`.
 
 ```text
 OSV-Scanner    cross-ecosystem — prefer as the default
-Trivy          dependency/container/filesystem/config/secrets scanning
+Trivy          dependency/container/filesystem/config/secrets scanning,
+               when it runs: a full (QUICK/STANDARD/DEEP) scan runs it;
+               a TARGETED scan runs it only when configuration-security
+               is selected (plays/scanner-selection.md's mapping)
 ```
 
 Neither requires Docker for a filesystem/dependency scan — both ship as a
@@ -27,7 +30,10 @@ failure-handling guidance for what to do when a tool is unavailable.
 
 ## Procedure
 
-1. Run all applicable tools for the detected ecosystems.
+1. Run the applicable tools for the detected ecosystems that the scan's
+   mode selects (`plays/scanner-selection.md`): every applicable tool in a
+   full scan; in a TARGETED scan, the tools mapped to the selected
+   domains.
 2. **Deduplicate by CVE/advisory ID** across tools — the same
    vulnerability reported by both OSV-Scanner and a native tool is one
    finding, not two.

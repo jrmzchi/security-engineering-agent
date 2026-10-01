@@ -95,11 +95,23 @@ $PatternLines = Get-Content -Path $PatternsFile -ErrorAction Stop
 foreach ($line in $PatternLines) {
     if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) { continue }
     $parts = $line.Split('|', 3)
-    if ($parts.Count -lt 2) { continue }
+    # A malformed pattern line is ERROR (exit 2), as plays/repository-consistency.md's
+    # "Exit codes" defines -- matching scripts/macos/consistency-check.sh.
+    if ($parts.Count -lt 3 -or [string]::IsNullOrWhiteSpace($parts[1]) -or [string]::IsNullOrWhiteSpace($parts[2])) {
+        [Console]::Error.WriteLine("ERROR: malformed pattern line (expected CATEGORY|pattern|description): $line")
+        exit 2
+    }
     $category = $parts[0].Trim()
     $pattern = $parts[1]
+    if (@('STALE_TERM', 'VOCABULARY', 'DEPRECATED_PATTERN') -notcontains $category) {
+        [Console]::Error.WriteLine("ERROR: malformed pattern line (unknown category): $category")
+        exit 2
+    }
+    try { [void][regex]::new($pattern) } catch {
+        [Console]::Error.WriteLine("ERROR: malformed pattern line (invalid regex): $pattern")
+        exit 2
+    }
     if ($category -ne 'STALE_TERM' -and $category -ne 'VOCABULARY') { continue }
-    if ([string]::IsNullOrWhiteSpace($pattern)) { continue }
 
     foreach ($file in $MdFiles) {
         $lineNo = 0

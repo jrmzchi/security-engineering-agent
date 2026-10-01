@@ -84,8 +84,10 @@ the actual diff is re-classified. The gate is code
 call it: this step is where it is required.
 
 **What the exception runs and reports:**
-- the pair's domain only: its play and no other, no design step, the
-  MINIMAL budget;
+- the pair's domain: its play is the one read (a minimum, as everywhere:
+  a concrete candidate of another domain seen in the code is still
+  judged by that domain's play and reported — `skills/security-review`
+  step 5), no design step, the MINIMAL budget;
 - the scanners the manifest selects for that domain (`scannersSelected`)
   and no other; a selected scanner that is unavailable or fails is
   recorded in `coverageGaps`;
@@ -93,7 +95,7 @@ call it: this step is where it is required.
   `skills/security-gate`, and is reported like any other finding;
 - no finding: one line naming the check (the signal-pair exception and
   its domain), the files it covered (and any it could not read) and the
-  result, with any `coverageGaps`. Say nothing about other domains: the change was not
+  result, with any `coverageGaps`. Make no claim about other domains: the change was not
   reviewed for them.
 
 ### LOW
@@ -123,7 +125,7 @@ and reference(s) for what changed (see `skills/security-review/SKILL.md`'s
 "Where to look next" table and its
 `skills/security-review/references/quick-reference.md`), not the full
 skill. **If a targeted review turns up a CONFIRMED
-finding, the gate still applies** — see `skills/security-gate`'s "When
+finding, the gate still applies** — see `plays/security-gate.md`'s "When
 this runs": gating depends on whether a finding exists, not on this
 sensitivity label. **Also check `skills/security-design`'s own
 activation list independently of this level**: several MODERATE items
@@ -162,7 +164,7 @@ default to the **higher** of the plausible levels rather than the
 lower one. A miss in the NONE/LOW direction means a security-relevant
 change goes completely unreviewed; a miss in the HIGH direction costs
 an unnecessary targeted review. Those failure modes are not symmetric
-— see `plays/finding-validation.md`'s bias toward under-reporting over
+— see `plays/security-gate.md`'s bias toward under-reporting over
 false assurance, which applies to workflow selection here the same way
 it applies to individual findings there.
 

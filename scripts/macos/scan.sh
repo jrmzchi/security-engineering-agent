@@ -134,8 +134,10 @@ case "${MODE^^}" in
 esac
 
 # Authoritative domain -> tool mapping - see plays/scanner-selection.md's
-# "TARGETED domain-driven tool selection" table. Keep all three (this
-# map, scripts/windows/scan.ps1's, and that table) in sync.
+# "TARGETED domain-driven tool selection" table. Keep all four (this map,
+# scripts/windows/scan.ps1's, that table and tools/context_manifest/validator.py's
+# SCANNER_DOMAIN_MAP) in sync; tools/context_manifest/tests/test_final_guidance.py
+# fails when they differ.
 declare -A DOMAIN_TOOLS=(
     [code-review]="semgrep"
     [web-security]="semgrep"

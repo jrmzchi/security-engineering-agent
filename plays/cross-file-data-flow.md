@@ -87,9 +87,10 @@ This is `plays/finding-validation.md`'s confidence model
 hop-by-hop — not a competing scale. A `LOW`-confidence multi-file chain
 follows the same rule as a `LOW`-confidence single-file one: it must
 not be silently promoted to a confirmed severe finding. Use
-`NEEDS_VERIFICATION` and say which hop couldn't be confirmed, exactly
-as `plays/finding-validation.md`'s own worked example does for a
-single-file case.
+`NEEDS_VERIFICATION` and say which hop couldn't be confirmed, as
+`plays/finding-validation.md`'s Result section defines it for a
+single-file case ("a required fact could not be established from
+available evidence").
 
 ## Consult the Attack Surface Map, when one exists, to move faster — not to skip verification
 

@@ -200,13 +200,12 @@ any of its logic — see `scope_coverage.py`'s module docstring for why.
 `[V4 release hardening]` `none-gate` is run by the reviewing agent before
 a NONE stop (`plays/security-change-detection.md`'s NONE action).
 
-Modules (the reviewing agent imports and calls these directly, per
-`skills/security-review`'s own `[V4 Batch 0]` notes -- like every other
-step in that skill, this is a required step performed by the agent's
+Modules (the implementation behind the supported `cli manifest` and
+`none-gate` commands above, which are how `skills/security-review` step 1
+and the NONE action run them -- a required step performed by the agent's
 own code execution, not something a non-agent mechanism in this kit
-triggers on its own, and not invoked via the CLI above; falls back to
-V3's inline computation only when no working Python 3 interpreter is
-available):
+triggers on its own; DEEP's `baseline_facts` is passed through the
+Python API; the fallbacks are the ones listed in that step):
 
 ```text
 domains.py     Group 1/2/3 DEEP domain-applicability algorithm

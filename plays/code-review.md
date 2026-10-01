@@ -42,9 +42,10 @@ Use for ordinary development-time changes, driven by
 directly by whoever is requesting the review — see
 `plays/secure-development-workflow.md` and `plays/scanner-selection.md`
 (which defines this mode formally and covers scanner-tool selection).
-Reviews only the domain(s) the classifier identified, using the same
+Reads the play of every domain the classifier identified, using the same
 "Where to look next" table QUICK/STANDARD/DEEP already use, just at
-narrower scope. Not something a user picks explicitly the way they'd
+narrower scope. Those domains are the minimum to read, not a boundary on
+findings (`skills/security-review` step 5). Not something a user picks explicitly the way they'd
 ask for QUICK/STANDARD/DEEP — it's the mode the proactive workflow uses
 on its own.
 

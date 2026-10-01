@@ -224,8 +224,10 @@ try {
     $Mode = $matchedMode
 
     # Authoritative domain -> tool mapping - see plays/scanner-selection.md's
-    # "TARGETED domain-driven tool selection" table. Keep all three
-    # (this map, scripts/macos/scan.sh's, and that table) in sync.
+    # "TARGETED domain-driven tool selection" table. Keep all four (this map,
+    # scripts/macos/scan.sh's, that table and tools/context_manifest/validator.py's
+    # SCANNER_DOMAIN_MAP) in sync; tools/context_manifest/tests/test_final_guidance.py
+    # fails when they differ.
     $DomainToolMap = [ordered]@{
         'code-review'            = @('semgrep')
         'web-security'           = @('semgrep')

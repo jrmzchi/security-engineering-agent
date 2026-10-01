@@ -482,8 +482,8 @@ Context Manifest producers             the built-in producer takes its
                                        and bounds every Jev level
 ```
 
-**Without a working Python 3 interpreter** (the only fallback condition,
-per `skills/security-review/SKILL.md`'s step 1 note) the reviewer applies
+**Without a working Python 3 interpreter** (the inline fallback, fallback
+(a) of `skills/security-review/SKILL.md`'s step 1 note) the reviewer applies
 this same rule by hand from this play's two tables and caps — the same
 rule, not a second description of it. With or without the function, "The
 floor this play cannot lower" and "Context budget" above apply unchanged.

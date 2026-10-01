@@ -13,4 +13,4 @@ procedure.
 
 Produce output using `templates/security-design.md` and, where a threat
 model is warranted, `templates/threat-model.md`. Scale depth to the
-feature's actual risk — see `plays/security-design.md`'s closing note.
+feature's actual risk — see `plays/security-design.md`'s "Scale to the feature".

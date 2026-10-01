@@ -61,7 +61,10 @@ Reason: attacker-controlled input does not modify query structure.
 
 Aggressively reduce false positives. A finding that cannot be
 demonstrated with a concrete attack path is not CONFIRMED — see the
-confidence model in `plays/finding-validation.md`.
+confidence model in `plays/finding-validation.md` — except the
+exposure-type findings defined in that play's "Attack path requirement
+(HIGH/CRITICAL)" (a confirmed active credential leak, a reachable
+known-CVE dependency, a confirmed production misconfiguration).
 
 ## Independence
 

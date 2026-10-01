@@ -9,7 +9,8 @@ authoritative role definition, pointing to `skills/security-review/SKILL.md`
 and the relevant `plays/*.md` / `references/*.md` for what is actually
 present in the project (progressive disclosure — do not load guidance
 for a stack that is not in use). This file only adapts it to Claude
-Code's subagent mechanism; it does not restate or modify the procedure.
+Code's subagent mechanism and does not modify the procedure; the reminders
+below summarize rules the skill and plays own and are authoritative for.
 
 Prioritize by exploitability, impact, reachability, attacker control, and
 security-boundary crossing over purely theoretical issues — see

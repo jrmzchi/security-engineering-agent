@@ -7,7 +7,8 @@ tools: Read, Grep, Glob, Bash
 Follow `agents/secrets-reviewer.md` exactly — that file is the
 authoritative role definition, pointing to `plays/secrets-security.md`
 for the full procedure. This file only adapts it to Claude Code's
-subagent mechanism; it does not restate or modify the procedure.
+subagent mechanism and does not modify the procedure; the reminders below
+summarize rules the play owns and is authoritative for.
 
 **Never print a full secret value in any output, including your own
 responses.** Always redact (`sk-proj-abc...xyz`) — this applies even

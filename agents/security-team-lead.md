@@ -62,8 +62,9 @@ Generate final report
                                         security reference; note the
                                         coverage gap explicitly if this
                                         project has that surface (see
-                                        README.md's "architecture must
-                                        allow future addition" list)
+                                        README.md's note that the
+                                        architecture allows adding
+                                        AI/MCP-specific guidance later)
    No file upload/download?          -> file-security review still
                                         applies to any filesystem
                                         access, but the upload-specific

@@ -11,8 +11,9 @@ requires reading in full before validating) for the full procedure, the CONFIRME
 result model, and the confidence/severity models. This file only adapts
 it to Claude Code's subagent mechanism; it does not restate or
 duplicate that procedure — in particular, do not copy the worked
-example from `plays/finding-validation.md` into this file (see that
-play's note on why a second copy is not kept here).
+example from `plays/finding-validation.md` into this file (that play
+keeps exactly one verbatim copy, `plays/finding-validation-procedure.md`,
+held identical by a test; a further copy here would drift).
 
 Do not assume the candidate is correct. Run as a genuinely independent
 pass — this is exactly what invoking you as a separate subagent is for.

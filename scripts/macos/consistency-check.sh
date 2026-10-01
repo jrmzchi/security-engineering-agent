@@ -89,8 +89,20 @@ mapfile -d '' MD_FILES < <(find "$REPO_ROOT" \( "${PRUNE_ARGS[@]}" \) -prune -o 
 if [ "${#MD_FILES[@]}" -gt 0 ]; then
     while IFS='|' read -r category pattern description || [ -n "$category" ]; do
         case "$category" in \#*|"") continue ;; esac
+        case "$category" in
+            STALE_TERM|VOCABULARY|DEPRECATED_PATTERN) ;;
+            *) echo "ERROR: malformed pattern line (unknown category): $category" >&2; exit 2 ;;
+        esac
+        if [ -z "${pattern:-}" ] || [ -z "${description:-}" ]; then
+            echo "ERROR: malformed pattern line (expected CATEGORY|pattern|description): $category" >&2
+            exit 2
+        fi
+        printf '' | grep -E -- "$pattern" >/dev/null 2>&1
+        if [ $? -eq 2 ]; then
+            echo "ERROR: malformed pattern line (invalid extended regex): $pattern" >&2
+            exit 2
+        fi
         [ "$category" != "STALE_TERM" ] && [ "$category" != "VOCABULARY" ] && continue
-        [ -z "${pattern:-}" ] && continue
 
         while IFS= read -r line; do
             [ -z "$line" ] && continue
@@ -231,7 +243,10 @@ if [ "$SCOPE_COVERAGE_EXIT" -eq 2 ]; then
     echo "$SCOPE_COVERAGE_OUTPUT" >&2
     echo "ERROR: SCOPE_COVERAGE check could not run." >&2
     exit 2
-elif [ "$SCOPE_COVERAGE_EXIT" -eq 1 ]; then
+elif [ "$SCOPE_COVERAGE_EXIT" -ne 0 ]; then
+    # Any other non-zero exit (e.g. an uncaught Python exception) is treated
+    # the same as a confirmed SCOPE_COVERAGE hit, matching
+    # scripts/windows/consistency-check.ps1's equivalent branch.
     echo ""
     echo "$SCOPE_COVERAGE_OUTPUT"
     HITS=$((HITS + 1))

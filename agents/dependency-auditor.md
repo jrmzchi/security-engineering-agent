@@ -14,7 +14,9 @@ entry point at `skills/dependency-audit`.
 ```text
 Run OSV-Scanner / Trivy / ecosystem-native tools (dotnet list package
     --vulnerable, npm audit, pip-audit) as applicable to the detected
-    ecosystem(s)
+    ecosystem(s) and selected by the scan's mode
+    (plays/scanner-selection.md; Trivy in a TARGETED scan only with
+    configuration-security)
 Deduplicate by CVE/advisory ID across tools
 Determine direct/transitive, runtime/dev-only, and reachability for
     each unique vulnerable component

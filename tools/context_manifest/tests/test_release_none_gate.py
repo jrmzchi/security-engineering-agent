@@ -479,7 +479,7 @@ class DocumentTests(unittest.TestCase):
                        "is recorded in `coverageGaps`",
                        "a finding is validated (`plays/finding-validation.md`), goes through `skills/security-gate`, "
                        "and is reported like any other finding",
-                       "Say nothing about other domains: the change was not reviewed for them.",
+                       "Make no claim about other domains: the change was not reviewed for them.",
                        "**Except the signal-pair exception, which reports what it checked**"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.CD)
@@ -502,7 +502,7 @@ class DocumentTests(unittest.TestCase):
                                "stops the workflow only after the NONE gate permits it"),
                               (("skills", "security-review", "SKILL.md"),
                                "the NONE gate itself runs this step: it calls `produce_manifest()`"),
-                              (("skills", "security-review", "SKILL.md"), "no finding is one line limited to that domain"),
+                              (("skills", "security-review", "SKILL.md"), "no finding is one line naming that domain, with no claim about any other"),
                               (("plays", "review-budget.md"), "which the workflow requires before any NONE stop"),
                               (("tools", "context_manifest", "signal_floor.py"),
                                "which the workflow requires before any NONE stop"),
@@ -517,6 +517,21 @@ class DocumentTests(unittest.TestCase):
                                "mechanical guarantee.")):
             with self.subTest(file="/".join(parts)):
                 self.assertIn(phrase, _flat(_read(*parts)))
+
+    def test_the_exception_reads_one_play_but_domains_stay_a_minimum_for_findings(self):
+        """[V4 final] The NONE exception's domain is the play to read, not a boundary on what is reported: a concrete
+        candidate of another domain is still judged and reported (security-review step 5). The old wording that made
+        the exception's domain a boundary must be gone."""
+        cd = _flat(_read("plays", "security-change-detection.md"))
+        sr = _flat(_read("skills", "security-review", "SKILL.md"))
+        for old in ("the pair's domain only: its play and no other", "Say nothing about other domains",
+                    "The review covers that domain only", "no finding is one line limited to that domain"):
+            self.assertNotIn(old, cd + sr)
+        self.assertIn("its play is the one read (a minimum, as everywhere: a concrete candidate of another domain seen "
+                      "in the code is still judged by that domain's play and reported", cd)
+        self.assertIn("Its one domain is the play to read, a minimum as everywhere (step 5: a concrete candidate of "
+                      "another domain seen in the code is still judged and reported)", sr)
+        self.assertIn("**`domains` is the minimum, not a boundary.**", sr)
 
     def test_the_old_unconditional_none_rules_are_qualified_where_they_stand(self):
         # "no scanner, no summary" and "No security theater" must each carry the exception next to them.

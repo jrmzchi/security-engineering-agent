@@ -36,11 +36,13 @@ authorization finding alone still requires knowing a valid ID; the
 predictable-ID observation alone is not exploitable without the
 missing check.
 
-**Ordered steps**: (1) observe that `reportId` increments sequentially
-by creating two reports and comparing their IDs; (2) exploit the
-missing authorization check to request an arbitrary `reportId` as any
-authenticated user; (3) iterate step 2 across the full ID range to
-enumerate and read every report in the system, not just one.
+**Ordered steps** (each step is one of the two component findings, by
+its record): (1) the predictable-ID finding — `reportId` values are
+sequential, so every valid ID is known without discovering any; (2) the
+missing object-level authorization finding — any authenticated user can
+request each of those IDs. Exploiting step 1 is what makes step 2 reach
+every report rather than one guessed ID; the enumeration across the
+range is the chain's combined impact (below), not a step of its own.
 
 **Boundary transitions**: the authorization finding alone already
 crosses "authenticated user -> another user's data" on its own — this

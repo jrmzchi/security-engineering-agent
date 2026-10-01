@@ -9,13 +9,15 @@ format.
 
 ## Two other things in this kit already use words this play reuses
 
-- `plays/finding-validation.md`'s "Attack path model" and
+- `plays/finding-validation.md`'s "Attack path requirement (HIGH/CRITICAL)" and
   `plays/attack-surface-mapping.md`'s own "Not the same thing as an
   attack-path chain" section both use "chain"/"attack path" for a
   **single finding's** evidence trail (attacker -> input -> ... ->
   impact). This play's "chain" is a **different, larger** unit: a
-  sequence of multiple, independently-confirmed *findings* that
-  combine. A single finding's attack-path chain is one input to this
+  sequence of multiple *findings*, each with its own record, that
+  combine. Every component is a finding with its own record; one that is
+  not CONFIRMED (LOW confidence, or `NEEDS_VERIFICATION`) bounds the
+  chain's own Confidence as "Confidence" below says. A single finding's attack-path chain is one input to this
   play, not the same thing this play produces.
 - `NEEDS_VERIFICATION` is reused here for a chain whose linkage can't
   currently be confirmed (see "Confidence" below) — the same status
@@ -197,8 +199,8 @@ that finding, not a duplicate embedded in the chain.
 ## Stable IDs
 
 `AC-` prefix. This borrows only
-`plays/attack-surface-mapping.md`'s "don't renumber existing IDs when
-the map grows" rule, not its preference for a semantic key over a bare
+`plays/attack-surface-mapping.md`'s "Don't renumber
+existing IDs just because the map grew" rule, not its preference for a semantic key over a bare
 sequence number — a chain has no natural semantic key the way a route
 path or symbol name gives a map node one, so a plain sequence number
 (`AC-001`, `AC-002`, ...) is the right choice here specifically.

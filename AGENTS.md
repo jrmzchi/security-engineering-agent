@@ -117,9 +117,14 @@ innerHTML, raw SQL, ...) is not itself a vulnerability. Confirm that
 attacker-controlled data reaches it in an exploitable way.
 
 Every HIGH/CRITICAL finding must show a concrete attack path:
-attacker -> entry point -> controlled data -> sink -> impact.
-If that path cannot be shown, downgrade confidence or mark
-NEEDS_VERIFICATION instead of reporting it as confirmed.
+attacker -> entry point -> controlled data -> vulnerable operation ->
+security boundary crossed -> impact. If that path cannot be shown,
+downgrade confidence or mark NEEDS_VERIFICATION instead of reporting it
+as confirmed. Exposure-type findings (a confirmed active credential
+leak, a reachable known-CVE dependency, a confirmed production
+misconfiguration) are the defined exception: see
+plays/finding-validation.md's "Attack path requirement (HIGH/CRITICAL)",
+which is authoritative.
 
 Prefer more reliable findings over more findings.
 ```
@@ -142,5 +147,6 @@ Prefer more reliable findings over more findings.
 applicable scanners for the detected project and writes results under
 `output/scans/<timestamp>/`.
 
-See `README.md` for full usage, review modes (QUICK/STANDARD/DEEP/TARGETED),
+See `README.md` for full usage, review modes (QUICK/STANDARD/DEEP; the
+proactive workflow's TARGETED mode is defined in `plays/code-review.md`),
 and installation instructions.

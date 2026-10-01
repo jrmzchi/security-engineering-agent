@@ -7,7 +7,7 @@ sinks — not this kit's own repository.
 
 ## Not the same thing as an attack-path chain
 
-`plays/finding-validation.md`'s "Attack path model" is a **linear
+`skills/security-review/SKILL.md`'s "Attack path model" is a **linear
 chain reconstructed fresh for one candidate finding** (Attacker -> Input
 source -> Data transformation -> Validation -> Security controls ->
 Sensitive sink -> Security impact) — produced, used to judge that one

@@ -122,8 +122,8 @@ LOW       a suspicious pattern exists (e.g. a dangerous sink with
           cannot currently be demonstrated with the evidence at hand
 ```
 
-**LOW confidence findings must not normally be presented as confirmed
-vulnerabilities.** Use `NEEDS_VERIFICATION` instead, and say what
+**A LOW-confidence finding is never presented as a confirmed
+vulnerability.** Use `NEEDS_VERIFICATION` instead, and say what
 evidence would resolve it.
 
 ## Severity model
@@ -288,4 +288,34 @@ authorization-class sink CONFIRMED (only an evidenced unprotected path
 does). This rule is a defined reading of the "Entry point" link above,
 like the exposure-type exception; it does not relax the chain for
 anything else.
+
+**Rule — code outside the review scope that decides the outcome.** `[V4
+final]` The rule above covers unseen *callers*. This one covers the other
+direction: code the reviewed path depends on that the review scope does
+not contain — a callee or data-access implementation, middleware,
+hosting or routing configuration, or a policy layer. Such code is
+neither assumed to provide a control nor assumed to lack one. A control,
+middleware or execution path the review scope does not contain is not
+assumed to exist, and an impact that depends on it is not CONFIRMED; nor
+is a missing control assumed where the code that would hold it is not in
+the scope:
+
+```text
+the outcome depends on code the scope does not contain
+    -> NEEDS_VERIFICATION, naming that code and what it would have to show
+       (e.g. "IOrderRepository.GetById is not in the scope; whether it
+       filters by the caller decides whether another user's order is
+       returned")
+    -> the same for an impact that needs an unseen enabling step (e.g.
+       hosting that would serve an uploaded file)
+the deciding code or configuration is in the scope
+    -> judge it on that evidence: a control shown absent on the path is
+       CONFIRMED; a control shown present on every path is REJECTED
+```
+
+"Reaches the object" in the authorization branch above means the
+reviewed code shows THIS object being returned or acted on; a lookup
+whose filtering would live in code outside the scope does not show that.
+The injection-class presumption above is unchanged: it is decided by the
+evidence AT the sink, which is in the scope.
 <!-- END verbatim from plays/finding-validation.md -->

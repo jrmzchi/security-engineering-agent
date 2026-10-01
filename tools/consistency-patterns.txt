@@ -47,7 +47,7 @@ STALE_TERM|has no (chain )?slot( yet)?|a template/report section claiming it has
 VOCABULARY|CONFIRMED.{0,20}chain|a chain record has no CONFIRMED/REJECTED finding-level status (only Confidence + Chain severity) — see plays/attack-chain-analysis.md and plays/security-gate.md's "Inputs this play consumes"
 VOCABULARY|chain.{0,20}CONFIRMED|same, reversed word order
 VOCABULARY|`INCONCLUSIVE`|bare, unprefixed, backtick-wrapped as a literal token — plays/adversarial-validation.md uses CONTROL_INCONCLUSIVE (finding/chain) or FIX_INCONCLUSIVE (remediation) specifically to avoid this token meaning two different target statuses in the same finding's lifecycle (deliberately requires backticks so this doesn't also match the ordinary English word "inconclusive" in prose)
-VOCABULARY|only validated findings can trigger|an absolutism that became false once a chain record could independently BLOCK on its own severity — see plays/security-gate.md's "Chain records are a second gate input"
+VOCABULARY|only validated findings can trigger|an absolutism that became false once a chain record could independently BLOCK on its own severity — see skills/security-gate/SKILL.md's "Chain records are a second gate input"
 VOCABULARY|\bTARGETED\b.{0,30}budget|plays/review-budget.md deliberately does not use TARGETED as a budget level — that name is already a review MODE (plays/code-review.md); a single review can hold both a mode and a budget at once, so the shared name would be ambiguous
 VOCABULARY|budget.{0,30}\bTARGETED\b|same, reversed word order
 VOCABULARY|\bDEEP\b.{0,30}budget|same collision risk, for the AUDIT budget level specifically (an earlier draft literally used DEEP)

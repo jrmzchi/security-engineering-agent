@@ -21,7 +21,9 @@ Prefer, in order of preference for a given ecosystem:
 
 ```text
 OSV-Scanner       cross-ecosystem
-Trivy             filesystem/dependency/container/secrets scanning
+Trivy             filesystem/dependency/container/secrets scanning (in a
+                  TARGETED scan only when configuration-security is
+                  selected: plays/scanner-selection.md)
 dotnet list package --vulnerable
 npm audit
 pip-audit

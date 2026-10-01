@@ -53,7 +53,7 @@ role does not self-confirm its own findings at that severity.
 ## Working with the team lead
 
 When operating under `agents/security-team-lead.md`'s coordination,
-receive the review mode (QUICK/STANDARD/DEEP — see `plays/code-review.md`)
+receive the review mode (QUICK/STANDARD/DEEP/TARGETED — see `plays/code-review.md`)
 and scope from it, and report candidate findings back rather than
 producing a final report directly. When operating standalone (no team
 lead, e.g. a direct "review this diff" request), perform the full

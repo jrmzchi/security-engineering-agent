@@ -115,7 +115,7 @@ For the claimed protection or fix in question:
 5.  Consider framework normalization — does something upstream or
     downstream transform the input in a way the control doesn't
     account for? (The mirror image of
-    plays/cross-file-data-flow.md's "Inspect framework protections"
+    plays/finding-validation.md's "Inspect framework protections"
     step: that one asks whether a framework protection defeats an
     apparent vulnerability; this asks whether framework behavior
     defeats an apparent protection.)
@@ -427,10 +427,13 @@ anything, or take any action against a running system. See
 `plays/finding-validation.md`'s "Safe testing and validation
 boundaries" section, which already governs every finding this play
 touches, including its explicit prohibition on exfiltrating or
-printing real, unredacted secrets — nothing here loosens that. If
-confirming a bypass (a race condition is the most likely case here —
-see technique 8) would require live testing against a real
-environment, say so and stop rather than asserting the bypass anyway.
+printing real, unredacted secrets — nothing here loosens that. This
+pass itself never tests against a live system. If confirming a bypass
+(a race condition is the most likely case here — see technique 8) would
+require live testing against a real environment, say so and stop rather
+than asserting the bypass anyway; any live testing then happens only as
+that section allows — the user explicitly provides the authorized
+environment and requests it — and outside this pass.
 
 ## Output
 

@@ -17,8 +17,8 @@ the sensitivity label itself.
 Every finding arriving here already has a status from
 `plays/finding-validation.md`'s Result section: `CONFIRMED`, `REJECTED`,
 or `NEEDS_VERIFICATION`, plus a severity and a confidence. Because
-`finding-validation.md` never allows a LOW-confidence candidate to
-become `CONFIRMED`, a `CONFIRMED` finding reaching this step has
+`finding-validation.md` never presents a LOW-confidence candidate as
+`CONFIRMED` (its "Confidence model"), a `CONFIRMED` finding reaching this step has
 already cleared the confidence bar — this play does not re-check
 confidence separately, only severity, and only for findings that are
 `CONFIRMED` or still unvalidated.

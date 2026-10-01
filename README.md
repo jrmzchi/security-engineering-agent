@@ -80,15 +80,18 @@ network connection, or a `TYPESAFE_API_KEY`.
 - **Without Python.** When no working Python 3.7+ interpreter is
   available, the review still runs: the agent computes scope, sensitivity,
   domains and budget inline, as V3 did, and records that the manifest path
-  was unavailable (`skills/security-review` step 1). Only the kit's own
-  consistency check needs Python; it stops with `ERROR` (exit code 2)
+  was unavailable (`skills/security-review` step 1). The NONE gate and the
+  `cli manifest` command need Python too (their no-Python behaviour is in
+  `plays/security-change-detection.md` and `skills/security-review` step 1),
+  and so does the kit's own consistency check, which stops with `ERROR` (exit code 2)
   rather than skipping its `SCOPE_COVERAGE` category. Evidence Reuse is
   off without Python: no record is reused or written, so every candidate
   gets full validation.
 - **Jev (optional, experimental).** With `TYPESAFE_API_KEY` set in the
   environment, the orchestrator makes one HTTPS request to the TypeSafe
   System One API, with no retry and a per-socket-operation timeout. Jev may add domains, raise
-  sensitivity, order domains and choose the review budget within its legal
+  sensitivity, order domains, pick which already-eligible Feedback records
+  to consult and choose the review budget within its legal
   range (below the caller's own Factors conclusion only when both its
   budget answer and its named Factor have confidence of at least 0.5); it
   never removes a floor domain, never lowers sensitivity, and never decides findings,
@@ -348,7 +351,11 @@ clean scan.
   protections before confirming.
 - Findings without a demonstrable attack path are downgraded to LOW
   confidence or marked `NEEDS_VERIFICATION` rather than reported as
-  confirmed.
+  confirmed, except the exposure-type findings the play defines (a
+  confirmed active credential leak, a reachable known-CVE dependency, a
+  confirmed production misconfiguration); see
+  `plays/finding-validation.md`'s "Attack path requirement
+  (HIGH/CRITICAL)".
 - Rejected candidates are kept for audit transparency (see
   `plays/finding-validation.md`) rather than silently discarded.
 - This project is for **defensive** application security. It does not

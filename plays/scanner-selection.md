@@ -76,9 +76,9 @@ selected — see `plays/finding-validation.md`.
 
 `scripts/windows/scan.ps1`'s `-Domains` and `scripts/macos/scan.sh`'s
 `--domains` flag take one or more of the 10 domain names in
-`skills/security-review/SKILL.md`'s "Where to look next" table
-(`authorization`, `file-security`, etc. — not every `plays/*.md`
-basename has a corresponding domain here) and restrict which scanner
+`tools/context_manifest/domains.py`'s `ALL_DOMAINS` (`authorization`,
+`file-security`, etc.; each has a `plays/<domain>.md`, and not every
+`plays/*.md` basename is a domain) and restrict which scanner
 *tools* actually run to this mapping, the authoritative table both
 scripts implement:
 

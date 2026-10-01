@@ -80,7 +80,10 @@ Static reasoning about exploit paths in code already under review —
 not live testing against a running system, and never printing
 unredacted secret values even when technique 4 would otherwise call
 for demonstrating an alternate payload. If confirming a bypass would
-require live testing, say so and stop.
+require live testing, say so and stop; live testing happens only as
+`plays/finding-validation.md`'s "Safe testing and validation boundaries"
+allows (the user explicitly provides and requests it), never inside this
+pass.
 
 ## Output
 

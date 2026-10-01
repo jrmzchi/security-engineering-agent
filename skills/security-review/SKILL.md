@@ -55,21 +55,20 @@ Final findings
    Manifest and consume it at every step below, the same way "run
    applicable scanners per `scripts/*/scan.*`" (step 4) already means
    "the reviewing agent invokes that script" rather than something this
-   kit triggers on its own — `tools/context_manifest/` is not a
-   documented CLI for this purpose, it is a Python library the agent
-   calls directly, but doing so is this step's normal way of working,
-   not an optional enhancement. **Fallback**: `[CORRECTED, per a
-   round-3 independent review Minor: an earlier revision's "or the call
-   otherwise fails to run" clause was broader than intended, and
-   conflicted with this same note's own "a validation failure is a bug,
-   not a normal degraded case" statement below]` the ONLY fallback
-   condition is no working Python 3 interpreter being available (see
+   kit triggers on its own — the supported way is the `cli manifest`
+   command below (`tools/context_manifest/`'s functions are its
+   implementation, called directly only where this step says so, e.g.
+   DEEP's `baseline_facts`), and running it is this step's normal way of
+   working, not an optional enhancement. **Fallbacks**, and only these:
+   (a) no working Python 3 interpreter is available (see
    `scripts/*/doctor.*`'s `python-v4` check) — fall back to computing
    scope/sensitivity/domains/budget inline as V3 always did (budget: by
    hand from `plays/review-budget.md`'s "The single entry point" rule, not
    a separate computation), and record
    in the review's own notes that the manifest path was unavailable and
-   why. Never silently skip this without a recorded reason; never let
+   why; (b) the supported command (below) cannot produce a validated
+   manifest — review without a manifest and record that no validated
+   manifest exists as a coverage gap. Nothing else is a fallback. Never silently skip this without a recorded reason; never let
    the MANIFEST's absence (Python unavailable) block completing the
    review (the no-Jev-token path's own "fully functional on its own"
    guarantee, one level further down: no-manifest must also degrade to
@@ -90,7 +89,7 @@ Final findings
    this and it was never actually wired — before building
    `baseline_facts`, build or refresh `.security/baseline.json` if it is
    missing or stale (`plays/project-security-baseline.md`'s "When to
-   build one" guidance; a DEEP review is exactly the case that guidance
+   build or refresh one" guidance; a DEEP review is exactly the case that guidance
    already says justifies it), rather than deferring that to step 2's
    own "if it exists and is fresh" check below, which is written for
    the ordinary case where a manifest is consumed downstream of
@@ -158,10 +157,12 @@ Final findings
    the NONE gate itself runs this step: it calls `produce_manifest()` with
    the texts of the files it read as `scope_texts` and prints the
    validated manifest (`manifest: <json>`). Use that manifest; do not
-   rebuild or hand-write one. The review covers that
-   domain only, and it reports as `plays/security-change-detection.md`'s
-   NONE action says: a finding goes through step 7 and the gate; no
-   finding is one line limited to that domain.
+   rebuild or hand-write one. Its one domain is the play to read, a
+   minimum as everywhere (step 5: a concrete candidate of another domain
+   seen in the code is still judged and reported); it reports as
+   `plays/security-change-detection.md`'s NONE action says: a finding goes
+   through step 7 and the gate; no finding is one line naming that domain,
+   with no claim about any other.
    `produce_manifest()` runs the same built-in producer when no
    `TYPESAFE_API_KEY` is set (`degradation.jevOutcome: no_token`,
    `jevAttempted: false` — a fully supported, normal mode, not a
@@ -368,7 +369,8 @@ Final findings
   "Dangerous pattern ≠ vulnerability" in `plays/code-review.md`.
 - **Every important (HIGH/CRITICAL) finding must include an attack path.**
   If you cannot trace one, downgrade confidence or mark
-  `NEEDS_VERIFICATION` (see `plays/finding-validation.md`).
+  `NEEDS_VERIFICATION` (see `plays/finding-validation.md`, including its
+  exposure-type exception in "Attack path requirement (HIGH/CRITICAL)").
 
 ## Attack path model
 
@@ -392,12 +394,16 @@ Security impact
 ```
 
 If any link in this chain cannot be demonstrated with evidence
-(file/line, or a concrete traced value), the finding is not HIGH/CRITICAL
-confidence — see the confidence model in `plays/finding-validation.md`.
-For a sink whose callers are outside the review scope, how the missing
-link is resolved depends on the vulnerability class (injection vs.
-authorization): see that play's "Rule — a sink whose callers are outside
-the review scope".
+(file/line, or a concrete traced value), the finding is not HIGH
+confidence, and a HIGH/CRITICAL-severity finding is not CONFIRMED on it —
+see the confidence model and "Attack path requirement (HIGH/CRITICAL)" in
+`plays/finding-validation.md`. For a sink whose callers are outside the
+review scope, how the missing link is resolved depends on the
+vulnerability class (injection vs. authorization): see that play's "Rule
+— a sink whose callers are outside the review scope". When the deciding
+code (a callee, a data-access layer, middleware, hosting or a policy
+layer) is outside the scope, see its "Rule — code outside the review
+scope that decides the outcome".
 
 ## Where to look next (progressive disclosure)
 
