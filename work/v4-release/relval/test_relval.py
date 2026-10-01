@@ -77,8 +77,9 @@ def unit_config():
             "inputPins": pins52(),
             "roles": {"main": {"base": "t15-main", "canary": ["RV-30", "RV-31"]},
                       "repeat": {"base": "t15-repeat", "only": ["RV-15", "RV-18", "RV-29", "RE-08"]}},
-            "ru3": {"base": "t15-ru3", "protocolSha256": "6" * 64, "reviewPromptSha256": "7" * 64},
-            "nonewf": {"base": "t15-nonewf"}}
+            "ru3": {"base": "t15-ru3", "protocolSha256": "6" * 64, "reviewPromptSha256": "7" * 64,
+                    "targetDigests": {"RU-3": "8" * 64}},
+            "nonewf": {"base": "t15-nonewf", "casesSha256": "9" * 64, "targetDigests": {"N1": "8" * 64}}}
 
 
 class ConfigShape(unittest.TestCase):
@@ -125,14 +126,40 @@ class ConfigShape(unittest.TestCase):
         c = unit_config(); del c["ru3"]["protocolSha256"]; bad.append(c)
         c = unit_config(); del c["nonewf"]; bad.append(c)
         c = unit_config(); c["roles"]["repeat"]["base"] = "t15-main"; bad.append(c)
-        c = unit_config(); c["ru3"]["base"] = L.PINS_BASE; bad.append(c)
+        c = unit_config(); c["ru3"]["base"] = L.PINS_BASES["cases"]; bad.append(c)
         c = unit_config(); c["nonewf"]["base"] = "../x"; bad.append(c)
         c = unit_config(); c["roles"]["main"]["base"] = "relman.py"; bad.append(c)
         c = unit_config(); c["version"] = "r14-run-config/1"; bad.append(c)
+        # [B3 review #1] every model-run input is pinned; [#6] a base never shadows an importable name
+        c = unit_config(); del c["nonewf"]["casesSha256"]; bad.append(c)
+        c = unit_config(); c["nonewf"]["targetDigests"] = {}; bad.append(c)
+        c = unit_config(); del c["ru3"]["targetDigests"]; bad.append(c)
+        for name in ("tools", "closure", "relman", "caseval", "Pins15", "kit"):
+            c = unit_config(); c["roles"]["main"]["base"] = name; bad.append(c)
         for i, cfg in enumerate(bad):
             with self.subTest(i=i):
                 self.assertTrue(L.config_problems(cfg))
         self.assertTrue(L.config_problems([]))
+        draft = unit_config()
+        for k in ("inputPins",):
+            del draft[k]
+        del draft["nonewf"]["casesSha256"], draft["nonewf"]["targetDigests"], draft["ru3"]["targetDigests"]
+        self.assertEqual(L.config_problems(draft, need_pins=False), [])
+        self.assertTrue(L.config_problems(draft))
+
+    def test_workflow_input_pins(self):
+        sect = {"targetDigests": {"N1": "h1", "N2": "h2"}}
+        state = {"casesSha256": "c", "cases": {"N1": {"targetDigest": "h1", "target": "t1", "attempts": []},
+                                               "N2": {"targetDigest": "h2", "target": "t2", "attempts": [1],
+                                                      "outcome": "PASS"}}}
+        digest = {"t1": "h1", "t2": "changed-by-the-run"}.get
+        self.assertEqual(L.workflow_pin_problems(state, sect, digest, cases_sha="c"), [])
+        self.assertIn("case file", " ".join(L.workflow_pin_problems(state, sect, digest, cases_sha="other")))
+        self.assertIn("N1: target differs", " ".join(L.workflow_pin_problems(state, sect, {"t1": "x"}.get)))
+        self.assertIn("pinned case list", " ".join(L.workflow_pin_problems(state, {"targetDigests": {"N1": "h1"}},
+                                                                           digest)))
+        bad = dict(state, cases=dict(state["cases"], N2=dict(state["cases"]["N2"], targetDigest="x")))
+        self.assertIn("N2: recorded target differs", " ".join(L.workflow_pin_problems(bad, sect, digest)))
 
     def test_shell_values_other_than_the_config_are_conflicts(self):
         cfg = unit_config()
@@ -191,8 +218,9 @@ class BaseAndGates(unittest.TestCase):
 
     def test_arguments(self):
         self.assertEqual(L.parse_args(["cases", "init", "main"])[:3], ("cases", "init", "main"))
+        self.assertEqual(L.parse_args(["pins", "nonewf", "d", "o"])[:2], ("pins", "nonewf"))
         for bad in ([], ["init", "main"], ["cases", "canary", "repeat"], ["cases", "init"], ["ru3", "canary"],
-                    ["cases", "init", "main", "x"], ["pins", "a"]):
+                    ["cases", "init", "main", "x"], ["pins", "a"], ["pins", "d", "o"], ["pins", "other", "d", "o"]):
             with self.subTest(bad=bad):
                 with self.assertRaises(SystemExit):
                     L.parse_args(bad)
@@ -223,6 +251,30 @@ class TreeClosure(unittest.TestCase):
         self.assertIn("missing", " ".join(closure.tree_problems("t", self.d, self.pins)))
         self.assertTrue(closure.tree_problems("t", self.d, {}))
         self.assertTrue(closure.tree_problems("t", os.path.join(self.d, "none"), self.pins))
+
+    def test_a_linked_file_or_directory_is_caught(self):
+        target = os.path.join(self.d, "pkg", "b.py")
+        try:
+            os.symlink(target, os.path.join(self.d, "link.py"))
+            os.symlink(os.path.join(self.d, "pkg"), os.path.join(self.d, "dirlink"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not permitted here")
+        pins = dict(self.pins, **{"link.py": self.pins["pkg/b.py"]})
+        self.assertIn("link.py is a link", " ".join(closure.tree_problems("t", self.d, pins)))
+        self.assertIn("dirlink/", " ".join(closure.tree_problems("t", self.d, pins)))
+
+    def test_a_junction_is_listed_and_never_followed(self):
+        if os.name != "nt":
+            self.skipTest("junctions are Windows-only")
+        import _winapi
+        j = os.path.join(self.d, "junction")
+        _winapi.CreateJunction(os.path.join(self.d, "pkg"), j)
+        self.assertTrue(closure.is_junction(j))
+        self.assertFalse(closure.is_junction(os.path.join(self.d, "pkg")))
+        found = closure.list_files(self.d)
+        self.assertIn("junction/", found)
+        self.assertNotIn("junction/b.py", found)
+        self.assertIn("unpinned file(s) ['junction/']", " ".join(closure.tree_problems("t", self.d, self.pins)))
 
     def test_skipped_base_dirs_are_not_listed_but_other_dirs_are(self):
         os.makedirs(os.path.join(self.d, "base1", "x"))
@@ -284,7 +336,7 @@ GUARD_PROBE = r"""
 import os, subprocess, sys, json
 sys.path.insert(0, os.environ["T15_RUN"])
 import closure
-closure.install_subprocess_guard(programs={"git": __import__("shutil").which("git")}, python_scripts_root=os.environ["T15_RUN"])
+closure.install_subprocess_guard(programs={"git": "git", "tar": "tar"}, python_scripts_root=os.environ["T15_RUN"])
 out = {}
 def tryit(name, fn):
     try:
@@ -296,10 +348,25 @@ def tryit(name, fn):
 tryit("git", lambda: subprocess.run(["git", "--version"], capture_output=True))
 tryit("script_in_run", lambda: subprocess.run([sys.executable, "-B", os.path.join(os.environ["T15_RUN"], "ok.py")], capture_output=True))
 tryit("python_c", lambda: subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True))
+tryit("script_not_py", lambda: subprocess.run([sys.executable, "-B", os.path.join(os.environ["T15_RUN"], "ok.txt")], capture_output=True))
 tryit("script_outside", lambda: subprocess.run([sys.executable, "-B", os.environ["T15_OUT"]], capture_output=True))
 tryit("python_m", lambda: subprocess.run([sys.executable, "-m", "json.tool"], capture_output=True, input=b"{}"))
 tryit("unlisted", lambda: subprocess.run(["where", "git"], capture_output=True))
 tryit("os_system", lambda: os.system("echo x"))
+tryit("tar", lambda: subprocess.run(["tar", "--version"], capture_output=True))
+def _mp():
+    import multiprocessing
+    multiprocessing.get_context("spawn").Process(target=print).start()
+tryit("multiprocessing", _mp)
+def _wcp():
+    import _winapi
+    _winapi.CreateProcess(None, "where git", None, None, False, 0, None, None, None)
+tryit("winapi_unlisted", _wcp)
+def _wcp_app():
+    import _winapi
+    _winapi.CreateProcess(os.path.join(os.environ["SystemRoot"], "System32", "where.exe"), "git.exe x", None, None,
+                          False, 0, None, None, None)
+tryit("winapi_app_name", _wcp_app)
 print(json.dumps(out))
 """
 
@@ -311,7 +378,7 @@ class SubprocessGuard(unittest.TestCase):
             run = os.path.join(d, "run")
             os.makedirs(run)
             shutil.copyfile(os.path.join(HERE, "closure.py"), os.path.join(run, "closure.py"))
-            for p in (os.path.join(run, "ok.py"), os.path.join(d, "outside.py")):
+            for p in (os.path.join(run, "ok.py"), os.path.join(run, "ok.txt"), os.path.join(d, "outside.py")):
                 with open(p, "w") as fh:
                     fh.write("print(1)\n")
             env = dict(os.environ, T15_RUN=run, T15_OUT=os.path.join(d, "outside.py"))
@@ -320,9 +387,195 @@ class SubprocessGuard(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]),
                              {"git": "ran", "script_in_run": "ran", "python_c": "refused", "script_outside": "refused",
-                              "python_m": "refused", "unlisted": "refused", "os_system": "refused"})
+                              "script_not_py": "refused",
+                              "python_m": "refused", "unlisted": "refused", "os_system": "refused", "tar": "ran",
+                              "multiprocessing": "refused", "winapi_unlisted": "refused",
+                              "winapi_app_name": "refused"})
         finally:
             rmtree(d)
+
+    def test_programs_resolve_as_createprocess_does(self):
+        if os.name != "nt":
+            self.skipTest("Windows search order")
+        system_tar = os.path.join(os.environ["SystemRoot"], "System32", "tar.exe")
+        if os.path.isfile(system_tar):           # System32 precedes PATH (B3 review #3)
+            self.assertEqual(os.path.normcase(closure.resolve_program("tar")), os.path.normcase(system_tar))
+        self.assertTrue(closure.resolve_program("git").lower().endswith("git.exe"))
+        self.assertEqual(closure.resolve_program(sys.executable), sys.executable)
+
+
+# ------------------------------------------------------------------ runner command evidence (user decision 2026-10-01)
+import runner_evidence as RE  # noqa: E402
+
+
+def _n(p):
+    return os.path.normcase(os.path.realpath(p))
+
+
+class RunnerEvidenceUnit(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="t15re-")
+        self.kit = os.path.join(self.d, "kit")
+        os.makedirs(os.path.join(self.kit, "plays"))
+        with open(os.path.join(self.kit, "plays", "web-security.md"), "w") as fh:
+            fh.write("# play\n")
+        self.py = os.path.join(self.d, "py", "python.exe")
+        os.makedirs(os.path.dirname(self.py))
+        open(self.py, "wb").write(b"MZ-fake")
+        self.interps = {"python": {"token": "python", "path": self.py, "confirmable": True, "sha256": "x"},
+                        "python3": {"token": "python3", "path": "C:/W/WindowsApps/python3.exe", "confirmable": False,
+                                    "why": "an app-execution alias"}}
+
+    def tearDown(self):
+        rmtree(self.d)
+
+    def test_only_simple_command_chains_are_parsed(self):
+        segs = RE.segments('cd "/c/k" && python -m tools.context_manifest.cli none-gate a.cs; ls')
+        self.assertEqual(segs, [["cd", "/c/k"], ["python", "-m", "tools.context_manifest.cli", "none-gate", "a.cs"],
+                                ["ls"]])
+        for bad in ("python x | head", "python x > o", "python $(cat a)", "python `a`", "(cd k; python x)",
+                    "a || b", "python x &", "python x\npython y"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(RE.segments(bad))
+
+    def test_the_tracker_keeps_the_shell_directory_across_calls(self):
+        t = RE.Tracker(self.d)
+        t.run(f'cd "{self.kit}"')
+        step = t.run("python -m tools.context_manifest.cli none-gate a")
+        self.assertEqual(step[0][0], _n(self.kit))
+        t.run("cd $(pwd)/x | true")
+        self.assertIsNone(t.cwd)                                   # an unparseable cd: the directory is unknown
+
+    def test_interpreter_call_rules(self):
+        kit, cli = _n(self.kit), RE.KIT_CLI_MODULE
+        probs, info = RE.python_call(["python", "-m", cli, "none-gate", "a"], kit, self.interps, kit)
+        self.assertEqual((probs, info["kind"]), ([], "kitcli"))
+        probs, _ = RE.python_call(["python", "-m", cli, "none-gate", "a"], _n(self.d), self.interps, kit)
+        self.assertIn("not run from the pinned kit", " ".join(probs))
+        probs, _ = RE.python_call([f"PYTHONPATH={self.kit}", "python", "-m", cli, "x"], _n(self.d), self.interps, kit)
+        self.assertEqual(probs, [])
+        for seg, text in (([f"PATH={self.d}", "python", "-m", cli], "sets PATH"),
+                          (["PYTHONPATH=/elsewhere", "python", "-m", cli], "PYTHONPATH does not start"),
+                          (["python3", "-m", cli, "x"], "app-execution alias"),
+                          (["C:/other/python.exe", "-m", cli, "x"], "other than the recorded")):
+            with self.subTest(seg=seg):
+                probs, _ = RE.python_call(seg, kit, self.interps, kit)
+                self.assertIn(text, " ".join(probs))
+        self.assertEqual(RE.python_call(["git", "status"], kit, self.interps, kit), ([], None))
+
+    def test_the_runner_interpreter_is_resolved_and_hashed_never_run(self):
+        apps = os.path.join(self.d, "WindowsApps")
+        os.makedirs(apps)
+        open(os.path.join(apps, "python3.exe"), "wb").write(b"alias")
+        env = {"PATH": os.pathsep.join([os.path.dirname(self.py), apps]), "APPDATA": self.d}
+        r = RE.resolve_runner_interpreters(env)
+        self.assertTrue(r["python"]["confirmable"])
+        self.assertEqual(r["python"]["sha256"], hashlib.sha256(b"MZ-fake").hexdigest())
+        self.assertFalse(r["python3"]["confirmable"])
+        os.makedirs(os.path.join(os.path.dirname(self.py), "Lib", "site-packages", "tools"))
+        open(os.path.join(os.path.dirname(self.py), "Lib", "site-packages", "tools", "__init__.py"), "w").close()
+        self.assertIn("shadow", RE.resolve_runner_interpreters(env)["python"]["why"])
+        self.assertEqual(RE.environment_problems({"PYTHONPATH": "x", "PYTHONHOME": ""}), ["PYTHONPATH"])
+
+    def test_decisive_lines_and_hook_records(self):
+        out = 'NONE_GATE\nTARGETED_EXCEPTION web-security\nreason: r\nmanifest: {"reviewMode": "TARGETED", ' \
+              '"domains": ["web-security"], "validity": {"passed": true}, "producedBy": "built_in"}\n'
+        action, man = RE.decisive_lines(out)
+        self.assertEqual(action, "TARGETED_EXCEPTION web-security")
+        self.assertEqual((man["reviewMode"], man["validityPassed"]), ("TARGETED", True))
+        self.assertEqual(RE.decisive_lines("MANIFEST_ERROR\nreason: x"), ("MANIFEST_ERROR", None))
+        t = os.path.join(self.d, "t.jsonl")
+        with open(t, "w") as fh:
+            fh.write(json.dumps({"type": "assistant"}) + "\n")
+            fh.write(json.dumps({"type": "system", "subtype": "stop_hook_summary", "hookCount": 1}) + "\n")
+            fh.write(json.dumps({"type": "attachment", "attachment": {"type": "hook_success"}}) + "\n")
+        self.assertEqual(RE.hook_records(t), 2)
+
+    def test_reads_and_unsupported_sources(self):
+        kit = _n(self.kit)
+        play = os.path.join(self.kit, "plays", "web-security.md")
+        ok = lambda e, step=None: RE.check_call(e, step, self.interps, kit, None, None, {},  # noqa: E731
+                                                recompute_output=True)[0]
+        self.assertTrue(ok({"name": "Read", "input": {"file_path": play}}))
+        self.assertFalse(ok({"name": "Read", "input": {"file_path": os.path.join(self.d, "copy.md")}}))
+        bash = lambda cmd: {"name": "Bash", "input": {"command": cmd}}                     # noqa: E731
+        t = RE.Tracker(self.d)
+        self.assertTrue(ok(bash("x"), t.run(f'python -c "print(open(r\'{play}\').read())"')))
+        other = os.path.join(self.d, "copy.md")
+        open(other, "w").write("# play\n")
+        self.assertFalse(ok(bash("x"), t.run(f'python -c "print(open(r\'{other}\').read())"')))
+        self.assertFalse(ok(bash("x"), None))                                          # unparseable command
+        self.assertFalse(ok(bash("x"), t.run(f'git show HEAD:{play}')))                 # not an interpreter
+        # a chain whose output may come from another program than the interpreter call
+        self.assertFalse(ok(bash("x"), t.run(f'git show HEAD:x && python -c "print(open(r\'{play}\').read())"')))
+        self.assertFalse(ok(bash("x"), t.run(f'python3 -c "print(open(r\'{play}\').read())"')))
+
+
+@unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT"), "needs the embedded interpreter and RELVAL_TEST_PRODUCT")
+class RunnerEvidenceRecompute(unittest.TestCase):
+    """A decisive kit CLI output is confirmed only when the trusted re-computation on the pinned kit matches it."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="t15rc-")
+        self.run_dir = os.path.join(self.d, "run")
+        os.makedirs(self.run_dir)
+        for n in ("closure.py", "kitcli.py"):
+            shutil.copyfile(os.path.join(HERE, n), os.path.join(self.run_dir, n))
+        self.kit = os.path.join(self.run_dir, "b1", "kit")
+        for pkg in ("context_manifest", "feedback_store"):
+            shutil.copytree(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "tools", pkg),
+                            os.path.join(self.kit, "tools", pkg), ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        shutil.copyfile(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "tools", "secret_heuristic.py"),
+                        os.path.join(self.kit, "tools", "secret_heuristic.py"))
+        self.target = os.path.join(self.d, "target")
+        os.makedirs(self.target)
+        with open(os.path.join(self.target, "Program.cs"), "w") as fh:
+            fh.write('builder.Services.AddAuthentication().AddCookie();\napp.MapPost("/x", () => 1);\n')
+        self.env = dict(os.environ, RELVAL_KIT_SHA256=closure.kit_tree_sha256(self.kit))
+        self.kitcli = os.path.join(self.run_dir, "kitcli.py")
+        self.interps = {"python": {"path": sys.executable, "confirmable": True, "sha256": "x"}}
+        self.cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
+
+    def tearDown(self):
+        rmtree(self.d)
+
+    def check(self, result, is_error, cmd=None):
+        e = {"name": "Bash", "input": {"command": cmd or self.cmd}, "result": result, "isError": is_error}
+        step = RE.Tracker(self.target).run(cmd or self.cmd)
+        return RE.check_call(e, step, self.interps, _n(self.kit), self.kitcli, sys.executable, self.env,
+                             recompute_output=True)
+
+    def test_matching_output_is_confirmed_and_a_changed_one_is_not(self):
+        out, code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                      ["none-gate", "--root", self.target, "Program.cs"], self.env)
+        self.assertIsNone(err)
+        self.assertIn("TARGETED_EXCEPTION web-security", out)
+        self.assertEqual(self.check(out, code != 0), (True, "kit CLI output matches the trusted re-computation"))
+        self.assertFalse(self.check(out.replace("TARGETED_EXCEPTION web-security", "STOP_NONE"), code != 0)[0])
+        self.assertFalse(self.check(out, code == 0)[0])                                  # exit status differs
+        self.assertFalse(self.check(out, code != 0, cmd=self.cmd.replace("python -m", "python3 -m"))[0])
+
+    def test_the_kitcli_refuses_a_kit_that_is_not_pinned(self):
+        out, code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), ["none-gate", "x"],
+                                      dict(self.env, RELVAL_KIT_SHA256="0" * 64))
+        self.assertIsNotNone(err)
+        self.assertIn("KITCLI_REFUSED", err)
+
+    def test_verify_case_uses_the_first_good_gate_call(self):
+        import types
+        out, code, _ = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                    ["none-gate", "--root", self.target, "Program.cs"], self.env)
+        evs = [{"id": "a", "name": "Bash", "input": {"command": self.cmd}, "result": out, "isError": code != 0}]
+        N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
+                                  full_read=lambda evs, kit, rel: [])
+        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}}
+        res = RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.interps, self.kitcli,
+                             sys.executable, self.env, N)
+        self.assertTrue(res["confirmed"], res)
+        evs[0]["input"]["command"] = self.cmd.replace("&&", "|")
+        res = RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.interps, self.kitcli,
+                             sys.executable, self.env, N)
+        self.assertFalse(res["confirmed"])
 
 
 # ------------------------------------------------------------------ the launcher as a process
@@ -378,10 +631,25 @@ def cmd_init():
         state["cases"][i["case"]] = {"workspaceSha256": cohort3.workspace_sha256(t), "targetRoot": t}
     _save(STATE, state)
 
+class S:
+    @staticmethod
+    def find_transcript(sid):
+        p = os.path.join(BASE, "tx", f"{sid}.jsonl")
+        return p if os.path.isfile(p) else None
+
 def run_case(state, item):
     if os.environ.get("FAKE_SPAWN"):
         subprocess.run(["where", "git"], capture_output=True)
+    open(LOG + ".ur", "w").write(json.dumps(list(UNSAFE_REPLACEABLE)))
     open(LOG, "a").write(item["caseId"] + "\n")
+    sid = "sid-" + item["caseId"]
+    _save(os.path.join(BASE, "records", f"run-{item['caseId']}.caseReview.json"),
+          {"runId": "run-" + item["caseId"], "caseId": item["caseId"], "sessionId": sid, "valid": True})
+    os.makedirs(os.path.join(BASE, "tx"), exist_ok=True)
+    lines = [json.dumps({"type": "assistant"})]
+    if os.environ.get("FAKE_HOOK"):
+        lines.append(json.dumps({"type": "system", "subtype": "stop_hook_summary", "hookCount": 1}))
+    open(os.path.join(BASE, "tx", f"{sid}.jsonl"), "w").write("\n".join(lines) + "\n")
     return json.loads(os.environ.get("FAKE_OUTCOMES") or "{}").get(item["caseId"], "PASS")
 
 def cmd_run_all():
@@ -420,14 +688,42 @@ def _save(p, o):
 def _load(p):
     return json.load(open(p))
 
+def tree_digest(root):
+    import hashlib
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            h.update(os.path.relpath(p, root).replace("\\", "/").encode() + b"\0"
+                     + hashlib.sha256(open(p, "rb").read()).digest())
+    return h.hexdigest()
+
 def cmd_init():
     if os.path.exists(STATE):
         raise SystemExit("already initialised")
     kit = os.path.join(BASE, "kit")
     os.makedirs(kit, exist_ok=True)
     open(os.path.join(kit, "k.txt"), "w").write("kit")
+    cid = "RU-3" if os.environ.get("REALUSE_BASE") else "N1"
+    target = os.path.join(BASE, "runs", cid, "target")
+    os.makedirs(target)
+    open(os.path.join(target, "f.txt"), "w").write(os.environ.get("FAKE_TARGET_TEXT", "t"))
     _save(STATE, {"kit": {"path": kit, "treeSha256": os.environ["NONEWF_KIT_SHA256"]},
-                  "cliVersion": cohort3.cli_version("claude"), "cases": {"N1": {"outcome": None}}, "stopped": None})
+                  "casesSha256": os.environ.get("FAKE_NWF_CASES", "9" * 64),
+                  "cliVersion": cohort3.cli_version("claude"),
+                  "cases": {cid: {"case": {"caseId": cid, "expected": {"gate": "STOP_NONE", "gateFile": "f.txt"}},
+                                  "target": target, "targetDigest": tree_digest(target), "attempts": [],
+                                  "outcome": None}}, "stopped": None})
+
+def events(path, sid):
+    return [json.loads(l) for l in open(path) if l.strip() and "tool" in json.loads(l)]
+
+def bash_cmds(evs):
+    return [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"]
+
+def full_read(evs, kit, rel):
+    return []
 
 def cmd_run_all():
     state = _load(STATE)
@@ -436,11 +732,22 @@ def cmd_run_all():
     for cid, slot in state["cases"].items():
         if not slot["outcome"]:
             open(LOG, "a").write(os.path.basename(BASE) + ":" + cid + "\n")
-            slot["outcome"] = "PASS"
+            rd = os.path.join(BASE, "records", f"{cid}.1")
+            _save(os.path.join(rd, "record.json"), {"sessionId": "s1", "answer": {"findings": []}})
+            lines = [json.dumps({"type": "assistant", "sessionId": "s1"})]
+            if os.environ.get("FAKE_HOOK"):
+                lines.append(json.dumps({"type": "system", "subtype": "stop_hook_summary", "hookCount": 1}))
+            if os.environ.get("FAKE_GATE_OUTPUT"):
+                lines.append(json.dumps({"tool": 1, "name": "Bash", "isError": False,
+                                         "input": {"command": "python3 -m tools.context_manifest.cli none-gate f.txt"},
+                                         "result": "NONE_GATE\nSTOP_NONE\n"}))
+            open(os.path.join(rd, "transcript.jsonl"), "w").write("\n".join(lines) + "\n")
+            slot["outcome"] = os.environ.get("FAKE_NWF_OUTCOME", "PASS")
+            slot["attempts"].append({"attempt": 1, "valid": True})
     _save(STATE, state)
 
 def summary():
-    print("summary")
+    print("summary " + json.dumps({c: s["outcome"] for c, s in _load(STATE)["cases"].items()}))
 
 if __name__ == "__main__":
     {"init": cmd_init, "run-all": cmd_run_all, "summary": summary}[sys.argv[1]]()
@@ -454,17 +761,31 @@ sys.path.insert(0, HERE)
 import nonewf as N
 PROTO = json.load(open(os.path.join(HERE, "realuse5-protocol.json")))
 cmd_init, cmd_run_all, summary = N.cmd_init, N.cmd_run_all, N.summary
+
+def manifest_source(evs, m):
+    return None, None
+
+def r7_candidates(evs, kit):
+    return {"read": [], "bash": [], "holders": []}
 '''
 
 
-def kit_digest():
-    d = tempfile.mkdtemp(prefix="t15kit-")
+def _digest_of(name, text):
+    d = tempfile.mkdtemp(prefix="t15dig-")
     try:
-        with open(os.path.join(d, "k.txt"), "w") as fh:
-            fh.write("kit")
+        with open(os.path.join(d, name), "w") as fh:
+            fh.write(text)
         return closure.kit_tree_sha256(d)
     finally:
         rmtree(d)
+
+
+def kit_digest():
+    return _digest_of("k.txt", "kit")
+
+
+def target_digest():
+    return _digest_of("f.txt", "t")          # the stand-in nonewf's tree_digest is the same algorithm
 
 
 @unittest.skipUnless(ISOLATED, "run these tests with the pinned embedded interpreter")
@@ -475,7 +796,7 @@ class LauncherProcess(unittest.TestCase):
         self.run_dir = os.path.join(self.root, "run")
         self.plan = os.path.join(self.root, "plan")
         os.makedirs(self.run_dir)
-        for n in ("relval.py", "closure.py", "relman.py"):
+        for n in ("relval.py", "closure.py", "relman.py", "kitcli.py", "runner_evidence.py"):
             shutil.copyfile(os.path.join(HERE, n), os.path.join(self.run_dir, n))
         files = {"caseval.py": FAKE_CASEVAL, "nonewf.py": FAKE_NONEWF, "realuse5.py": FAKE_REALUSE,
                  "caseresult.py": "# stand-in\n", "realuse5-r5-review-prompt.md": "prompt\n",
@@ -496,6 +817,11 @@ class LauncherProcess(unittest.TestCase):
         self.env = dict({k: v for k, v in os.environ.items()
                          if not k.startswith(("CASEVAL_", "FAKE_", "NONEWF_", "REALUSE_", "RELVAL_"))}, **GENV)
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
+        self.committed = os.path.join(self.repo, *L.COMMITTED_DIR.split("/"))
+        os.makedirs(self.committed)
+        for n in L.RUN_FILES:                      # the committed copies the run tree must equal
+            if n not in L.LOCAL_ONLY:
+                shutil.copyfile(os.path.join(self.run_dir, n), os.path.join(self.committed, n))
         self.cfg = self.make_config()
         self.commit(self.cfg)
         self.log = os.path.join(self.d, "runs.log")
@@ -519,6 +845,8 @@ class LauncherProcess(unittest.TestCase):
         cfg["cli"] = {"version": cli_version(), "executables": {k: closure.file_sha(v, binary=True) for k, v in exes.items()}}
         cfg["ru3"]["protocolSha256"] = closure.file_sha(os.path.join(self.run_dir, "realuse5-protocol.json"))
         cfg["ru3"]["reviewPromptSha256"] = closure.file_sha(os.path.join(self.run_dir, "realuse5-r5-review-prompt.md"))
+        cfg["ru3"]["targetDigests"] = {"RU-3": target_digest()}
+        cfg["nonewf"]["targetDigests"] = {"N1": target_digest()}
         self.assertEqual(L.config_problems(cfg), [])
         return cfg
 
@@ -672,15 +1000,143 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(self.runs(), [])
 
     def test_the_ru3_and_nonewf_suites(self):
-        for suite in ("nonewf", "ru3"):
+        for suite, cid in (("nonewf", "N1"), ("ru3", "RU-3")):
             with self.subTest(suite=suite):
                 base = self.cfg[suite]["base"]
-                self.assertEqual(self.launch(suite, "init").returncode, 0)
+                r = self.launch(suite, "init")
+                self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertTrue(json.load(open(os.path.join(self.run_dir, base, "state.json")))["stopped"])
                 self.assertEqual(self.launch(suite, "run-all").returncode, 0)
-                self.assertIn(f"{base}:N1", self.runs())
+                self.assertIn(f"{base}:{cid}", self.runs())
                 self.assertStop(self.launch(suite, "init"), "already exists")
+                self.assertEqual(self.launch(suite, "run-all").returncode, 0)      # ran cases: recorded digest only
         self.assertStop(self.launch("ru3", "run-all", NONEWF_BASE="elsewhere"), "the run config decides them")
+
+    def _launcher_summary(self, r):
+        lines = [ln for ln in r.stdout.splitlines() if ln.startswith('{"launcherOutcomes"')]
+        self.assertTrue(lines, r.stdout + r.stderr)
+        return json.loads(lines[-1])
+
+    def test_the_launcher_outcome_needs_confirmed_runner_evidence(self):
+        # [user decision 2026-10-01] the adapter's PASS is not enough: a hook record, or a decisive command whose
+        # source cannot be confirmed, makes the case not pass
+        r = self.launch("nonewf", "init")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self._launcher_summary(self.launch("nonewf", "run-all"))
+        self.assertEqual((s["launcherOutcomes"], s["gate"]), ({"N1": "PASS"}, "MET"))
+        for extra in ({"FAKE_HOOK": "1"}, {"FAKE_GATE_OUTPUT": "1"}):
+            with self.subTest(extra=extra):
+                rmtree(os.path.join(self.run_dir, self.cfg["nonewf"]["base"]))
+                self.assertEqual(self.launch("nonewf", "init").returncode, 0)
+                s = self._launcher_summary(self.launch("nonewf", "run-all", **extra))
+                self.assertEqual((s["launcherOutcomes"], s["gate"]),
+                                 ({"N1": "NOT_PASS_EVIDENCE_UNCONFIRMED"}, "NOT_MET"))
+                ev = self.state(self.cfg["nonewf"]["base"])["launcherEvidence"]["N1"]
+                self.assertFalse(ev["confirmed"])
+        rmtree(os.path.join(self.run_dir, self.cfg["nonewf"]["base"]))
+        self.assertEqual(self.launch("nonewf", "init").returncode, 0)
+        s = self._launcher_summary(self.launch("nonewf", "run-all", FAKE_NWF_OUTCOME="FAILED"))
+        self.assertEqual(s["launcherOutcomes"], {"N1": "FAILED"})       # the adapter's FAILED stays FAILED
+        self.assertEqual(self._launcher_summary(self.launch("ru3", "init") and self.launch("ru3", "run-all"))
+                         ["launcherOutcomes"], {"RU-3": "PASS"})
+
+    def test_an_unconfirmable_runner_python_stops_before_any_model(self):
+        import shutil as sh
+        apps = os.path.join(self.d, "WindowsApps")
+        os.makedirs(apps)
+        open(os.path.join(apps, "python.exe"), "wb").write(b"alias")
+        keep = {os.path.dirname(sh.which("git")), os.path.dirname(sh.which("claude"))}
+        path = os.pathsep.join(sorted(keep) + [apps, os.path.join(os.environ["SystemRoot"], "System32")])
+        self.assertStop(self.launch("nonewf", "init", PATH=path), "the runner's `python` cannot be confirmed")
+        self.assertStop(self.launch("ru3", "init", PYTHONPATH=self.d), "the runner's environment sets PYTHONPATH")
+        self.assertNoBase()
+        self.assertEqual(self.runs(), [])
+
+    def test_a_hook_record_in_a_canary_run_stops_the_main_base(self):
+        self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+        self.assertStop(self.launch("cases", "canary", "main", FAKE_HOOK="1"),
+                        "canary RV-30 NOT_PASS_EVIDENCE_UNCONFIRMED")
+        self.assertEqual(self.runs(), ["RV-30"])
+        ev = self.state(self.cfg["roles"]["main"]["base"])["launcherEvidence"]["RV-30"]
+        self.assertIn("hook record", " ".join(ev["problems"]))
+
+    def test_the_cases_launcher_summary(self):
+        self.assertEqual(self.launch("cases", "init", "repeat").returncode, 0)
+        s = self._launcher_summary(self.launch("cases", "run-all", "repeat"))
+        self.assertEqual((sorted(s["launcherOutcomes"]), s["gate"]), (sorted(L.REQUIRED_REPEAT), "MET"))
+        self.assertTrue(all(v == "PASS" for v in s["launcherOutcomes"].values()))
+
+    def test_a_hook_record_in_a_run_all_case_fails_the_gate(self):
+        self.assertEqual(self.launch("cases", "init", "repeat").returncode, 0)
+        s = self._launcher_summary(self.launch("cases", "run-all", "repeat", FAKE_HOOK="1"))
+        self.assertEqual(set(s["launcherOutcomes"].values()), {"NOT_PASS_EVIDENCE_UNCONFIRMED"})
+        self.assertEqual(s["gate"], "NOT_MET")
+
+    def test_workflow_inputs_are_pinned_before_any_model_run(self):
+        # [B3 review #1] a NONE case file or a case target other than the committed config's stops the suite
+        self.assertStop(self.launch("nonewf", "init", FAKE_NWF_CASES="0" * 64), "case file differs")
+        rmtree(os.path.join(self.run_dir, self.cfg["nonewf"]["base"]))
+        self.assertStop(self.launch("nonewf", "init", FAKE_TARGET_TEXT="x"), "N1: recorded target differs")
+        rmtree(os.path.join(self.run_dir, self.cfg["nonewf"]["base"]))
+        self.assertStop(self.launch("ru3", "init", FAKE_TARGET_TEXT="x"), "RU-3: recorded target differs")
+        self.assertEqual(self.launch("nonewf", "init").returncode, 0)
+        with open(os.path.join(self.run_dir, self.cfg["nonewf"]["base"], "runs", "N1", "target", "f.txt"), "w") as fh:
+            fh.write("changed")
+        self.assertStop(self.launch("nonewf", "run-all"), "N1: target differs")
+        self.assertEqual(self.runs(), [])
+
+    def test_the_workflow_kit_is_reverified_and_a_stopped_base_still_reports(self):
+        base = self.cfg["nonewf"]["base"]
+        self.assertEqual(self.launch("nonewf", "init").returncode, 0)
+        with open(os.path.join(self.run_dir, base, "kit", "k.txt"), "a") as fh:
+            fh.write("x")
+        self.assertStop(self.launch("nonewf", "run-all"), "kit no longer hashes")
+        self.assertEqual(self.runs(), [])
+        r = self.launch("nonewf", "summary")                      # [B3 review #4]
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("summary", r.stdout)
+
+    def test_the_v6_replaceable_rows_reach_caseval(self):
+        self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+        self.assertEqual(self.launch("cases", "canary", "main").returncode, 0)
+        self.assertEqual(json.load(open(self.log + ".ur")), ["RV-29", "RV-30"])
+
+    def test_the_run_tree_must_equal_the_committed_copies(self):
+        with open(os.path.join(self.committed, "relman.py"), "a") as fh:
+            fh.write("\n# reviewed version differs\n")
+        self.commit(self.cfg)
+        self.assertStop(self.launch("verify"), "run-tree pin of relman.py differs from the product commit's copy")
+        os.remove(os.path.join(self.committed, "relman.py"))
+        self.commit(self.cfg)
+        self.assertStop(self.launch("cases", "init", "main"), "relman.py is not committed at the product commit")
+        self.assertNoBase()
+
+    def test_pins_for_each_suite_come_from_bases_that_never_run(self):
+        draft = copy.deepcopy(self.cfg)
+        del draft["inputPins"], draft["nonewf"]["casesSha256"], draft["nonewf"]["targetDigests"]
+        del draft["ru3"]["targetDigests"]
+        dp = os.path.join(self.d, "draft.json")
+        json.dump(draft, open(dp, "w"))
+        out = {}
+        for suite in ("cases", "nonewf", "ru3"):
+            o = os.path.join(self.d, f"pins-{suite}.json")
+            r = self.launch("pins", suite, dp, o)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out[suite] = json.load(open(o))
+            self.assertTrue(self.state(L.PINS_BASES[suite])["stopped"])
+        self.assertEqual(out["cases"]["inputPins"], self.cfg["inputPins"])
+        self.assertEqual(out["nonewf"], {"casesSha256": "9" * 64, "targetDigests": {"N1": target_digest()}})
+        self.assertEqual(out["ru3"], {"targetDigests": {"RU-3": target_digest()}})
+        self.assertEqual(self.runs(), [])
+
+    def test_a_base_that_is_a_junction_stops(self):
+        if os.name != "nt":
+            self.skipTest("junctions are Windows-only")
+        import _winapi
+        elsewhere = os.path.join(self.d, "elsewhere")
+        os.makedirs(elsewhere)
+        _winapi.CreateJunction(elsewhere, os.path.join(self.run_dir, self.cfg["roles"]["main"]["base"]))
+        self.assertStop(self.launch("cases", "init", "main"), "is not a plain directory")
 
     def test_an_ru3_protocol_for_another_kit_stops(self):
         p = os.path.join(self.run_dir, "realuse5-protocol.json")
@@ -733,6 +1189,38 @@ class RelmanProcess(unittest.TestCase):
         self.assertEqual(out["problems"], [])
         self.assertEqual(out["producedBy"], "built_in")
         self.assertIn("web-security", out["manifest"]["domains"])         # the kit's signal floor applied
+
+    def test_a_module_loaded_from_outside_the_kit_produces_no_manifest(self):
+        foreign = os.path.join(self.d, "foreign")
+        os.makedirs(foreign)
+        with open(os.path.join(foreign, "outside_module.py"), "w") as fh:
+            fh.write("X = 1\n")
+        init = os.path.join(self.kit, "tools", "context_manifest", "__init__.py")
+        with open(init, "a") as fh:
+            fh.write(f"\nimport sys as _s\n_s.path.insert(0, {foreign!r})\nimport outside_module  # noqa\n")
+        out = self.relman()                                       # the kit pin is recomputed for the changed kit
+        self.assertIsNone(out["manifest"])
+        self.assertIn("outside_module", out["problems"][0])
+
+    def test_a_module_loaded_while_producing_produces_no_manifest(self):
+        foreign = os.path.join(self.d, "foreign2")
+        os.makedirs(foreign)
+        with open(os.path.join(foreign, "lazy_outside.py"), "w") as fh:
+            fh.write("X = 1\n")
+        orch = os.path.join(self.kit, "tools", "context_manifest", "orchestrator.py")
+        with open(orch, "a") as fh:
+            fh.write(f"\n_orig_pm = produce_manifest\n\ndef produce_manifest(**kw):\n    import sys as _s\n"
+                     f"    _s.path.insert(0, {foreign!r})\n    import lazy_outside  # noqa\n    return _orig_pm(**kw)\n")
+        out = self.relman()
+        self.assertIsNone(out["manifest"])
+        self.assertIn("lazy_outside", " ".join(out["problems"]))
+
+    def test_a_kit_outside_the_run_tree_produces_no_manifest(self):
+        other = os.path.join(self.d, "elsewhere")
+        shutil.copytree(os.path.join(self.run_dir, "b1"), other)
+        out = self.relman(CASEVAL_BASE=other, RELVAL_KIT_SHA256=closure.kit_tree_sha256(os.path.join(other, "kit")))
+        self.assertIsNone(out["manifest"])
+        self.assertIn("outside the run tree", out["problems"][0])
 
     def test_a_changed_kit_a_missing_pin_or_another_interpreter_produce_no_manifest(self):
         want = closure.kit_tree_sha256(self.kit)
