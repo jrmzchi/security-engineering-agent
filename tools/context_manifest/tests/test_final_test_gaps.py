@@ -7,7 +7,7 @@
    still carry `web-security`.
 2. **Code checks for the EI fixtures the verdicts depend on.** The semantic verdict is traced by hand in
    tests/validation/v4-enterprise-identity-test-cases.md (T9, T11, T12). This file pins the code facts those traces
-   rest on, so an edit to a fixture cannot silently change the expected result.
+   cite. It does not prove the verdict: an edit outside those facts can still change the expected result.
 """
 
 from __future__ import annotations
@@ -119,6 +119,7 @@ class IdentityConfigMissingFixtureTests(unittest.TestCase):
         self.assertEqual(self.unsafe.count("if (identityConfigured)"), 2)
         self.assertNotRegex(self.unsafe, r"\belse\b")
         self.assertNotIn("throw", self.unsafe)
+        self.assertNotRegex(self.unsafe, r"\breturn\b|Exit\(")     # nothing stops the app before the route
         for guarded in ("AddMicrosoftIdentityWebApp(azureAd)", "FallbackPolicy", "app.UseAuthentication();",
                         "app.UseAuthorization();"):
             with self.subTest(guarded=guarded):

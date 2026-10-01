@@ -1,7 +1,8 @@
 """[V4 final] Evidence-store integrity fixes, each pinned so that the previous code fails.
 
 1. **Lock ownership.** A lock carries a random token, and release removes only a lock that holds the releaser's
-   token. Release renames the file first and reads the token afterwards, so there is no compare-then-delete window.
+   token. Release first checks the lock in place and leaves another writer's lock untouched. Only its own lock,
+   young enough, is renamed aside and checked again before it is deleted.
    A writer re-checks ownership and the lock's age right before it writes. The paused-owner interleaving that the
    old release allowed is reproduced: owner A's lock is broken as stale, B acquires, and A releases. B's lock must
    survive, and A's write must be refused.
@@ -85,11 +86,55 @@ class LockOwnershipTests(unittest.TestCase):
         self.assertTrue(os.path.exists(self.lock), "A's release deleted the lock B now holds")
         store._release_lock(b)
 
-    def test_restoring_a_foreign_lock_never_overwrites_a_newer_one(self):
+    def test_a_lost_lock_release_never_moves_the_holders_lock(self):
+        # B review #1, V1: A's lock was broken and B holds the lock. A's release must not even move B's lock, or
+        # a third writer could acquire in the instant the name is free.
+        a = store._acquire_lock(self.path, timeout=1.0)
+        _age(self.lock, store.LOCK_STALE_SECONDS + 5)
+        b = store._acquire_lock(self.path, timeout=2.0)
+        with unittest.mock.patch.object(store.os, "rename", wraps=os.rename) as rename, \
+                unittest.mock.patch.object(store.os, "link", wraps=os.link) as link, \
+                unittest.mock.patch.object(store.os, "remove", wraps=os.remove) as remove:
+            store._release_lock(a)
+        self.assertEqual((rename.call_count, link.call_count, remove.call_count), (0, 0, 0))
+        with open(self.lock, encoding="ascii") as fh:
+            self.assertEqual(fh.read(), b.token)
+        store._assert_lock_owned(b)
+        with self.assertRaises(FileExistsError):          # C still cannot acquire while B holds it
+            os.close(os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        store._release_lock(b)
+        self.assertFalse(os.path.exists(self.lock))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_own_lock_too_close_to_the_stale_threshold_is_left_to_age_out(self):
         held = store._acquire_lock(self.path, timeout=1.0)
-        with open(self.lock, "w", encoding="ascii") as fh:
-            fh.write("b" * 32)                           # B's lock, which A's release will move aside
+        _age(self.lock, store.LOCK_STALE_SECONDS - store.LOCK_OWNERSHIP_MARGIN_SECONDS + 1)
+        with unittest.mock.patch.object(store.os, "rename", wraps=os.rename) as rename:
+            store._release_lock(held)
+        self.assertEqual(rename.call_count, 0)
+        with open(self.lock, encoding="ascii") as fh:
+            self.assertEqual(fh.read(), held.token)     # left in place ...
+        _age(self.lock, store.LOCK_STALE_SECONDS + 5)
+        b = store._acquire_lock(self.path, timeout=2.0)   # ... and a later writer breaks it as stale
+        store._assert_lock_owned(b)
+        store._release_lock(b)
+        self.assertFalse(os.path.exists(self.lock))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_restoring_a_foreign_lock_never_overwrites_a_newer_one(self):
+        # Reachable only when this writer pauses past the margin between the in-place check and the move:
+        # simulated by replacing the lock right before the rename.
+        held = store._acquire_lock(self.path, timeout=1.0)
+        real_rename = os.rename
         real_read = store._read_lock_token
+        swapped = []
+
+        def b_replaces_then_rename(src, dst):
+            if src == self.lock and not swapped:
+                swapped.append(1)
+                with open(self.lock, "w", encoding="ascii") as fh:
+                    fh.write("b" * 32)                   # B's lock, which A's release then moves aside
+            return real_rename(src, dst)
 
         def read_then_c_acquires(p):
             token = real_read(p)
@@ -97,7 +142,8 @@ class LockOwnershipTests(unittest.TestCase):
                 with open(self.lock, "x", encoding="ascii") as fh:
                     fh.write("c" * 32)                   # C acquires in the instant the name is free
             return token
-        with unittest.mock.patch.object(store, "_read_lock_token", side_effect=read_then_c_acquires):
+        with unittest.mock.patch.object(store.os, "rename", side_effect=b_replaces_then_rename), \
+                unittest.mock.patch.object(store, "_read_lock_token", side_effect=read_then_c_acquires):
             store._release_lock(held)
         with open(self.lock, encoding="ascii") as fh:
             self.assertEqual(fh.read(), "c" * 32)        # C's lock is untouched

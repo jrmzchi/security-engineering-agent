@@ -118,25 +118,38 @@ actually be built for a given hop, no reusable record may be created
 for that trace at all — it must always re-derive through the full
 independent Validator instead of ever being cached.
 
-**Supported `qualifiedSymbol` forms** `[V4 final]` are those whose name
-part (the text before the first `(`) has at least two segments around one
-of these qualification markers, each segment holding an ASCII letter,
-digit or underscore:
+**Supported `qualifiedSymbol` forms** `[V4 final]`. The check looks at
+the name part, the text before the first `(`. It is accepted when, split
+at one of these qualification markers, at least two of its pieces hold an
+ASCII letter, digit or underscore:
 - `.`: C#, Java, Python, JavaScript/TypeScript, Go package functions and
   value types (`Namespace.Type.Member(sig)`, `pkg.T.Method`);
 - `::`: C++, Rust, PHP (`ns::Type::member(sig)`, `::ns::f`);
 - `#`: Ruby (`Class#method`);
 - `->`: PHP (`$obj->m`).
 
+Other pieces are not checked: `Ns.T.名前` and `Ns..M` are accepted. The
+check confirms that a qualifier is present, not that every piece is an
+identifier.
+
 **Refused**, so that no record can be created and reuse does not happen:
-- a `(` that opens a qualifier group instead of a signature: Go receivers
-  `(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
-  `path/pkg.(*T).Method`, and C++ `ns::(anonymous namespace)::f`;
-- the C++ anonymous-namespace spellings `(anonymous namespace)`,
+- a name part with fewer than two such pieces for every marker: a bare
+  name (`Get`, `GetReport(int)`), a qualifier only inside the signature
+  (`get(a::b)`), a lone leading `::` (`::f`), `.a`, or pieces of non-ASCII
+  letters only (`クラス.メソッド`);
+- a `(` right after a marker, which opens a qualifier group instead of a
+  signature: Go receivers `(*T).Method`, `pkg.(*T).Method`,
+  `pkg.(T).Method`, `path/pkg.(*T).Method`, and C++
+  `ns::(anonymous namespace)::f`;
+- a C++ anonymous-namespace spelling anywhere in the symbol, its
+  signature included: `(anonymous namespace)`, `(anonymous)`,
   `` `anonymous namespace' ``, `` `anonymous-namespace' `` and
-  `{anonymous}`;
-- a lone leading `::` (`::f`);
-- a segment of non-ASCII letters only.
+  `{anonymous}` (so `ns::f((anonymous namespace)::X)` is refused too).
+
+The same check runs when a store is loaded. A store written by an earlier
+version that holds a symbol now refused (for example
+`github.com/x/y.(*T).M`, accepted before) degrades as a whole on load, the
+fail-closed direction.
 
 These rules are `tools/feedback_store/schema.py`'s `_looks_unqualified`,
 pinned by `tools/feedback_store/tests/test_final_integrity.py`.

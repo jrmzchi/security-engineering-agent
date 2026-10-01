@@ -179,7 +179,9 @@ def _break_stale_lock(lock_path: str) -> Optional[bool]:
     [V4 final] Its effect is contained: a writer whose lock was
     removed or replaced fails `_assert_lock_owned()` right before it
     writes, so its write is refused rather than overlapping, and
-    `_release_lock()` never deletes a lock that is not its own.
+    `_release_lock()` leaves a lock that is not its own untouched (only a
+    writer paused past the ownership margin inside its own release can
+    still move another writer's lock; see `_release_lock`).
 
     Returns True if the stale lock was removed, False if it is gone or
     no longer stale (retry the ordinary acquisition), None if it could
@@ -334,16 +336,33 @@ def _release_lock(lock_path: str) -> None:
     The old version removed whatever file was at the path: an owner paused past LOCK_STALE_SECONDS, whose lock had
     been broken and re-created by another writer, deleted that writer's lock, so a third writer could acquire too.
 
-    A HeldLock is released without a compare-then-delete window: the lock file is first renamed atomically to a
-    name of this writer's own (`<lock>.release-<token>`), and only then is its token read. If the token is ours the
-    renamed file is deleted. If it is not (the lock was re-created by another writer), it is put back with a hard
-    link, which never overwrites a lock created in the meantime; if one was, the moved lock is dropped and its
-    holder's own ownership check (`_assert_lock_owned`) then refuses its write. A plain path (the breaker marker)
-    is removed as before."""
+    A HeldLock is released in three steps:
+    1. The lock is first checked in place, without touching it. A lock that holds another token, is gone or cannot
+       be read is left alone. So is a lock of this writer's own that is older than LOCK_STALE_SECONDS minus
+       LOCK_OWNERSHIP_MARGIN_SECONDS, which then ages out as a stale lock.
+    2. Only a lock that passed step 1 is renamed atomically to a name of this writer's own
+       (`<lock>.release-<token>`), and its token is read again. If the token is still ours, the renamed file is
+       deleted. A breaker acts only on a lock older than LOCK_STALE_SECONDS, so the file renamed here can be another
+       writer's only if this writer paused for longer than the margin between steps 1 and 2. That is the disclosed
+       heuristic, not a race that a writer who is not paused can hit.
+    3. In that case only, the moved lock is put back with a hard link, which never overwrites a lock created in the
+       meantime; if one was, the moved lock is dropped.
+    A plain path (the breaker marker) is removed as before.
+    [CORRECTED, B2 review #1] The first version renamed first and checked afterwards. An owner whose lock had been
+    broken then moved the CURRENT holder's lock aside, so a third writer could acquire meanwhile."""
     token = getattr(lock_path, "token", None)
     if token is None:
         _remove_quietly(lock_path)
         return
+    try:
+        current = _read_lock_token(lock_path)
+        age = time.time() - os.path.getmtime(lock_path)
+    except OSError:
+        return                                       # already gone, or unreadable: never touched blindly
+    if current != token:
+        return                                       # another writer's lock: never moved, never deleted
+    if age > LOCK_STALE_SECONDS - LOCK_OWNERSHIP_MARGIN_SECONDS:
+        return                                       # too close to the stale threshold to move safely: it ages out
     released = f"{lock_path}.release-{token}"
     for attempt in range(_RELEASE_RETRY_ATTEMPTS):
         try:

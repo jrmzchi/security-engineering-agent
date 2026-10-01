@@ -380,10 +380,12 @@ clean scan.
   components"). Known Evidence Reuse limitations:
   - **Unsupported `qualifiedSymbol` forms are refused.** They are Go
     receiver methods (`(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
-    import-path forms), C++ anonymous-namespace forms and a lone leading
-    `::`, and any segment without an ASCII letter, digit or underscore.
+    import-path forms), C++ anonymous-namespace spellings anywhere in the
+    symbol, and a name without at least two qualified pieces holding an
+    ASCII letter, digit or underscore (a bare name, a lone leading `::`).
     Such records cannot be created, so reuse simply does not happen for
-    that code; the supported forms are listed in
+    that code. A store written by an earlier version that holds such a
+    symbol degrades as a whole on load. The exact rule is in
     `templates/feedback-store.md`.
   - **A path containing a Unicode format character is refused**, and a diff
     that touches such a file turns Evidence Reuse off for that run.
@@ -391,8 +393,10 @@ clean scan.
   - **A writer holding the store's lock longer than 30 seconds can be
     treated as crashed** and its lock broken. The writer's own write is then
     refused (it re-checks ownership, and the lock's age, right before
-    writing), and its release never deletes the new holder's lock. Staleness
-    is judged by file time, so large clock skew between writers sharing one
-    store (for example on a network file system) is not handled.
+    writing), and its release leaves the new holder's lock untouched. The
+    remaining window is a writer pausing for more than 10 seconds right
+    before a write, or inside its own release. Staleness is judged by file
+    time, so large clock skew between writers sharing one store (for
+    example on a network file system) is not handled.
 - The enterprise identity guidance has not been exercised against a live
   directory or identity provider.
