@@ -377,12 +377,22 @@ clean scan.
   findings that need human judgment — treat `NEEDS_VERIFICATION` and LOW
   confidence findings as leads, not conclusions.
 - Jev assistance and Evidence Reuse are experimental (see "V4
-  components"). Known Evidence Reuse limitations: a `qualifiedSymbol` of
-  the form `(*T).Method` (Go pointer receiver) or `(anonymous
-  namespace)::f` (C++) is refused as unqualified, so such records cannot be
-  created (reuse simply does not happen); a path containing a Unicode
-  format character is refused, and a diff that touches such a file turns
-  Evidence Reuse off for that run; a writer holding the store's lock longer
-  than 30 seconds can be treated as crashed.
+  components"). Known Evidence Reuse limitations:
+  - **Unsupported `qualifiedSymbol` forms are refused.** They are Go
+    receiver methods (`(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
+    import-path forms), C++ anonymous-namespace forms and a lone leading
+    `::`, and any segment without an ASCII letter, digit or underscore.
+    Such records cannot be created, so reuse simply does not happen for
+    that code; the supported forms are listed in
+    `templates/feedback-store.md`.
+  - **A path containing a Unicode format character is refused**, and a diff
+    that touches such a file turns Evidence Reuse off for that run.
+  - **A store file with a duplicate JSON key** degrades as a whole.
+  - **A writer holding the store's lock longer than 30 seconds can be
+    treated as crashed** and its lock broken. The writer's own write is then
+    refused (it re-checks ownership, and the lock's age, right before
+    writing), and its release never deletes the new holder's lock. Staleness
+    is judged by file time, so large clock skew between writers sharing one
+    store (for example on a network file system) is not handled.
 - The enterprise identity guidance has not been exercised against a live
   directory or identity provider.

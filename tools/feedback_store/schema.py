@@ -197,6 +197,11 @@ def derive_minimum_dependencies(reachability_path: Sequence[Mapping[str, str]]) 
 
 
 _QUALIFICATION_MARKERS = (".", "::", "#", "->")
+# [ADDED, V4 final] Symbol forms this check does not support, refused consistently: a parenthesized qualifier group
+# (Go receivers `pkg.(*T).Method`, `pkg.(T).Method`, `path/pkg.(*T).Method`; C++ `ns::(anonymous namespace)::f`) and
+# the C++ anonymous-namespace spellings without parentheses. See templates/feedback-store.md's "Supported
+# qualifiedSymbol forms".
+_ANONYMOUS_NAMESPACE = re.compile(r"\(anonymous(?: namespace)?\)|`anonymous[ -]namespace'|\{anonymous\}", re.IGNORECASE)
 
 
 def _looks_unqualified(symbol: str) -> bool:
@@ -228,6 +233,10 @@ def _looks_unqualified(symbol: str) -> bool:
     signature can no longer satisfy this check.
     """
     name_part = symbol.split("(", 1)[0]
+    if _ANONYMOUS_NAMESPACE.search(symbol):
+        return True
+    if "(" in symbol and name_part.rstrip().endswith(_QUALIFICATION_MARKERS):
+        return True                    # "(" opens a qualifier group (a Go receiver, a C++ group), not a signature
     for marker in _QUALIFICATION_MARKERS:
         if marker not in name_part:
             continue

@@ -118,6 +118,29 @@ actually be built for a given hop, no reusable record may be created
 for that trace at all — it must always re-derive through the full
 independent Validator instead of ever being cached.
 
+**Supported `qualifiedSymbol` forms** `[V4 final]` are those whose name
+part (the text before the first `(`) has at least two segments around one
+of these qualification markers, each segment holding an ASCII letter,
+digit or underscore:
+- `.`: C#, Java, Python, JavaScript/TypeScript, Go package functions and
+  value types (`Namespace.Type.Member(sig)`, `pkg.T.Method`);
+- `::`: C++, Rust, PHP (`ns::Type::member(sig)`, `::ns::f`);
+- `#`: Ruby (`Class#method`);
+- `->`: PHP (`$obj->m`).
+
+**Refused**, so that no record can be created and reuse does not happen:
+- a `(` that opens a qualifier group instead of a signature: Go receivers
+  `(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
+  `path/pkg.(*T).Method`, and C++ `ns::(anonymous namespace)::f`;
+- the C++ anonymous-namespace spellings `(anonymous namespace)`,
+  `` `anonymous namespace' ``, `` `anonymous-namespace' `` and
+  `{anonymous}`;
+- a lone leading `::` (`::f`);
+- a segment of non-ASCII letters only.
+
+These rules are `tools/feedback_store/schema.py`'s `_looks_unqualified`,
+pinned by `tools/feedback_store/tests/test_final_integrity.py`.
+
 `[DISCLOSED, per a Round 3 independent review Minor]` this check is a
 SYNTACTIC FLOOR, not a semantic guarantee: it can reject an obviously
 bare name, but it cannot verify that a well-formed-looking
@@ -194,13 +217,15 @@ non-null.)
 
 **`rejectionRecords` and `missRecords` share one ID namespace** — a
 missed vulnerability is never stored as though it were a rejected
-candidate. Precisely what is enforced where: `append_rejection_record`
-and `append_miss_record` REFUSE an id already present in either
-collection (`DuplicateRecordIdError`); `load()` and `write()` validate
-every record's own content but do NOT currently cross-check the two
-collections for a shared id, so a hand-edited file carrying the same id
-in both will load. Consumers must therefore treat the two collections
-as separate by `recordType`, never by id alone.
+candidate. Precisely what is enforced where:
+- `append_rejection_record` and `append_miss_record` REFUSE an id already
+  present in either collection (`DuplicateRecordIdError`).
+- `load()` and `write()` also cross-check the two collections: a file
+  carrying the same id in both degrades on load, and write refuses it.
+- `[V4 final]` A file in which any JSON key appears twice at any level
+  (for example one record id twice in one collection, which `json` would
+  otherwise resolve silently to the last one) degrades on load as a
+  whole.
 
 An **unrecognized `schemaVersion`** (neither the current version nor
 the recognized legacy version `1`), invalid JSON, or a single

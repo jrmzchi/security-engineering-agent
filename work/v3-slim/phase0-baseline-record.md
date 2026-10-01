@@ -2,7 +2,7 @@
 
 ## Basis for the V3 Final baseline
 
-- Repository root confirmed: `<repo-root>`
+- Repository root confirmed: `<repository root>` (local path masked)
 - Baseline commit: `0ffd18ec8af3651af48a4f6187cdadd516045be1`
   ("feat: finalize V3 with adversarial result metadata, cross-file/chain/freshness
   fixtures, and a repository consistency checker")

@@ -293,7 +293,7 @@ separate-from-baseline/attack-surface `.security/feedback.json` store:
 
 ```text
 paths.py        repository-relative path normalization/validation and
-                the ordered {path, symbol} reachabilityPath comparison
+                the ordered {path, qualifiedSymbol} reachabilityPath comparison
 schema.py       feedback_rejection / feedback_miss record shapes,
                 build-time and load-time validation, the
                 HIGH-confidence-trace-only creation gate, a disclosed
@@ -306,7 +306,9 @@ store.py        .security/feedback.json load/append/mark_stale/
                 corruption/unknown-schema-
                 version handling (degrades the WHOLE store, never
                 partially trusts a parseable fragment), an exclusive
-                lockfile serializing concurrent writers around an
+                lockfile holding its writer's random token (released only
+                by its owner, re-checked before every write) serializing
+                concurrent writers around an
                 atomic temp-file + os.replace write (an earlier
                 lock-free, hash-check-only version was found, during
                 independent review, to silently lose updates under

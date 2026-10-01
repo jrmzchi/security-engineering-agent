@@ -25,6 +25,7 @@ import copy
 import hashlib
 import json
 import os
+import secrets
 import tempfile
 import time
 from dataclasses import dataclass
@@ -90,6 +91,62 @@ LOCK_POLL_INTERVAL_SECONDS = 0.05
 LOCK_STALE_SECONDS = 30.0
 
 
+# [ADDED, V4 final] A writer re-checks, right before it writes, that it still owns its lock and that the lock is
+# younger than LOCK_STALE_SECONDS minus this margin. A stale-lock breaker only acts on a lock older than
+# LOCK_STALE_SECONDS, so a writer that passes the check cannot have its lock broken in the moment before it writes
+# unless it pauses for longer than this margin in that moment -- the remaining, disclosed heuristic.
+LOCK_OWNERSHIP_MARGIN_SECONDS = 10.0
+_RELEASE_RETRY_ATTEMPTS = 5
+_RELEASE_RETRY_DELAY_SECONDS = 0.05
+
+
+class LockOwnershipLostError(ConcurrentModificationError):
+    """[ADDED, V4 final] The writer's lock is no longer provably its own: it was broken as stale and re-created by
+    another writer, or it has been held so long that it could be broken at any moment. Nothing was written."""
+
+
+class HeldLock(str):
+    """[ADDED, V4 final] The path of a lock this process created, carrying the random ownership token written into
+    the lock file. `_release_lock()` removes only a lock whose file holds this token, and writers re-check it before
+    writing. A plain `str` path (the breaker marker) is released by a plain remove."""
+
+    def __new__(cls, path: str, token: str):
+        obj = str.__new__(cls, path)
+        obj.token = token
+        return obj
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _read_lock_token(lock_path: str) -> str:
+    with open(lock_path, "rb") as fh:
+        return fh.read(256).decode("ascii", "replace").strip()
+
+
+def _assert_lock_owned(lock: str) -> None:
+    """Raise LockOwnershipLostError unless `lock` is a HeldLock whose file still holds its token and is younger than
+    LOCK_STALE_SECONDS - LOCK_OWNERSHIP_MARGIN_SECONDS. Called right before every write the lock protects."""
+    token = getattr(lock, "token", None)
+    try:
+        current = _read_lock_token(lock)
+        age = time.time() - os.path.getmtime(lock)
+    except OSError:
+        current, age = None, None
+    if token is None or current != token:
+        raise LockOwnershipLostError(
+            f"the write lock {str(lock)!r} is no longer this writer's (it was treated as stale and re-created by "
+            "another writer); nothing was written -- reload and retry")
+    if age > LOCK_STALE_SECONDS - LOCK_OWNERSHIP_MARGIN_SECONDS:
+        raise LockOwnershipLostError(
+            f"the write lock {str(lock)!r} has been held for {age:.0f}s, too close to the {LOCK_STALE_SECONDS:.0f}s "
+            "stale threshold to write safely; nothing was written -- reload and retry")
+
+
 def _lock_path_for(path: str) -> str:
     return path + ".lock"
 
@@ -119,6 +176,10 @@ def _break_stale_lock(lock_path: str) -> Optional[bool]:
     that window, and a third writer can then create a lock that this
     removal deletes: that is the disclosed "a lock older than the
     threshold is treated as abandoned" heuristic, not a waiter race.
+    [V4 final] Its effect is contained: a writer whose lock was
+    removed or replaced fails `_assert_lock_owned()` right before it
+    writes, so its write is refused rather than overlapping, and
+    `_release_lock()` never deletes a lock that is not its own.
 
     Returns True if the stale lock was removed, False if it is gone or
     no longer stale (retry the ordinary acquisition), None if it could
@@ -169,8 +230,16 @@ def _acquire_lock(path: str, *, timeout: float = LOCK_TIMEOUT_SECONDS) -> str:
     while True:
         try:
             fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            token = secrets.token_hex(16)
+            try:
+                os.write(fd, token.encode("ascii"))
+                os.fsync(fd)
+            except OSError as write_exc:
+                os.close(fd)
+                _remove_quietly(lock_path)
+                raise StoreError(f"could not write the ownership token into lock {lock_path!r}: {write_exc}") from write_exc
             os.close(fd)
-            return lock_path
+            return HeldLock(lock_path, token)
         # [CORRECTED, per a Round 3 independent review Minor]: on
         # Windows, `os.open(..., O_CREAT|O_EXCL)` can raise
         # `PermissionError` (WinError 5) instead of `FileExistsError`
@@ -261,10 +330,54 @@ def _acquire_lock(path: str, *, timeout: float = LOCK_TIMEOUT_SECONDS) -> str:
 
 
 def _release_lock(lock_path: str) -> None:
+    """[CORRECTED, V4 final] Release removes only a lock this writer owns, and never deletes another's.
+    The old version removed whatever file was at the path: an owner paused past LOCK_STALE_SECONDS, whose lock had
+    been broken and re-created by another writer, deleted that writer's lock, so a third writer could acquire too.
+
+    A HeldLock is released without a compare-then-delete window: the lock file is first renamed atomically to a
+    name of this writer's own (`<lock>.release-<token>`), and only then is its token read. If the token is ours the
+    renamed file is deleted. If it is not (the lock was re-created by another writer), it is put back with a hard
+    link, which never overwrites a lock created in the meantime; if one was, the moved lock is dropped and its
+    holder's own ownership check (`_assert_lock_owned`) then refuses its write. A plain path (the breaker marker)
+    is removed as before."""
+    token = getattr(lock_path, "token", None)
+    if token is None:
+        _remove_quietly(lock_path)
+        return
+    released = f"{lock_path}.release-{token}"
+    for attempt in range(_RELEASE_RETRY_ATTEMPTS):
+        try:
+            os.rename(lock_path, released)
+            break
+        except FileNotFoundError:
+            return                                   # already gone (broken as stale and removed)
+        except PermissionError:
+            # Windows: a reader briefly holding the file open blocks the rename (same quirk as os.replace).
+            if attempt == _RELEASE_RETRY_ATTEMPTS - 1:
+                return                               # left in place: it ages out as a stale lock, never deleted blindly
+            time.sleep(_RELEASE_RETRY_DELAY_SECONDS)
+        except OSError:
+            return
     try:
-        os.remove(lock_path)
+        owner = _read_lock_token(released)
     except OSError:
+        owner = None
+    if owner == token:
+        _remove_quietly(released)
+        return
+    try:
+        os.link(released, str(lock_path))            # put the other writer's lock back; fails if a newer one exists
+    except FileExistsError:
         pass
+    except OSError:
+        # no hard links on this filesystem: rename back only onto a free name (Windows rename never overwrites)
+        try:
+            if not os.path.lexists(lock_path):
+                os.rename(released, str(lock_path))
+                return
+        except OSError:
+            pass
+    _remove_quietly(released)
 
 
 @dataclass
@@ -412,7 +525,7 @@ def _load_unchecked(path: str, *, repo_root: str) -> LoadResult:
     # `ValueError` one or it would be unreachable. All three are "an
     # unreadable store" -- never an exception out of load().
     try:
-        data = json.loads(raw_text)
+        data = json.loads(raw_text, object_pairs_hook=_reject_duplicate_keys)
     except json.JSONDecodeError as exc:
         return LoadResult(store=None, ok=False, degraded=True, reason=f"invalid JSON: {exc}", on_disk_hash=on_disk_hash)
     except RecursionError:
@@ -812,11 +925,23 @@ def invalidate_contradicted(path: str, *, repo_root: str, record_ids, git_commit
     return InvalidationResult(durable=False, marked=[], already_stale=[], missing=[], quarantined=True, detail=detail)
 
 
+def _reject_duplicate_keys(pairs):
+    """[ADDED, V4 final] `json` keeps the LAST of two equal keys silently, so a hand-edited or merged store with
+    one record id twice in a collection would load with one of them dropped. Any duplicate key at any level is
+    refused instead; load() then reports the store degraded (fail closed)."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        out[key] = value
+    return out
+
+
 def _read_quarantine_ids(quarantine: str) -> list:
     """The record ids a quarantine marker lists; StoreError if it cannot be read."""
     try:
         with open(quarantine, encoding="utf-8") as fh:
-            ids = json.load(fh)["recordIds"]
+            ids = json.load(fh, object_pairs_hook=_reject_duplicate_keys)["recordIds"]
         if not isinstance(ids, list) or not all(isinstance(r, str) for r in ids):
             raise ValueError("recordIds is not a list of strings")
         return ids
@@ -856,6 +981,7 @@ def _write_quarantine(path: str, *, repo_root: str, record_ids, detail: str) -> 
                 fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
+            _assert_lock_owned(lock_path)
             _replace_with_retry(tmp, quarantine)
         except BaseException:
             try:
@@ -904,6 +1030,7 @@ def recover_quarantine(path: str, *, repo_root: str) -> list:
                   and loaded.store["rejectionRecords"][rid].get("status") != schema.STATUS_STALE]
         if active:
             raise StoreError(f"record(s) {active!r} are still reusable; mark them STALE first; the quarantine stays")
+        _assert_lock_owned(lock_path)
         os.remove(quarantine)
         return ids
     finally:
@@ -982,6 +1109,7 @@ def write(path: str, store: dict, *, repo_root: str, expected_on_disk_hash: Opti
                 "refusing to overwrite a concurrent write"
             )
 
+        _assert_lock_owned(lock_path)
         return _write_locked(path, store, git_commit=git_commit)
     finally:
         _release_lock(lock_path)

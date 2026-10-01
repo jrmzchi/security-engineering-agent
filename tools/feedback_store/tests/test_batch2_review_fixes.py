@@ -5,8 +5,9 @@ or in the shared neutral heuristic:
       secret-shaped mapping key into ANY path it yields -- its own or a
       descendant's -- and the record validators' error text must never
       contain the key or value text.
-  extra finding: U+200B in a path segment -- pinned as CURRENT behaviour
-      (accepted) with no policy decided here; see paths.normalize.
+  extra finding: U+200B in a path segment -- the V4 release decided the
+      policy (any Unicode format character is rejected; paths.normalize),
+      and FormatCharacterPathSegmentTests now pins the rejection.
 
 Assertions are written so a failure message never prints the fixture
 secret either (`assertFalse(SECRET in text, "<where>")`).
