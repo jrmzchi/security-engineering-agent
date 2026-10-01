@@ -1,0 +1,527 @@
+"""V4 release hardening, protocol revision 11 step B: the TARGETED/NONE workflow, run by a real agent.
+
+Revision 11 changes from revision 10 (whose results stay as recorded): `tree_digest` excludes `.git` before walking;
+G3/G4 check the validated manifest the gate itself prints (built by produce_manifest) and that the answer uses it;
+G8 needs tool output holding the WHOLE text of each required play. Scanner names are compared exactly.
+
+Local adapter, not shipped. Each case (tests/validation/v4-none-workflow-cases.json) becomes a git repository with one
+uncommitted change. A restricted `claude -p` runner (Read/Grep/Glob/Bash; Bash limited by allow rules) applies the
+kit's workflow to it. The grade is taken from the runner's actual tool record (the session transcript), plus its final
+JSON answer. Rules: work/v4-release/hardening-validation-protocol-r11.md (revision 11), step B.
+
+Environment: RELVAL_PLAN_REPO (channel library), RELVAL_RELEASE_REPO (product repo), RELVAL_PRODUCT_COMMIT,
+RELVAL_SESSION_ID / RELVAL_SESSION_CWD (the coordinating session: forbidden roots, instruction markers),
+NONEWF_KIT_SHA256 (the pinned kit export), NONEWF_BASE (run directory name under this adapter).
+Usage: nonewf.py init | run-all | summary
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+PLAN = os.environ["RELVAL_PLAN_REPO"]
+REL = os.environ["RELVAL_RELEASE_REPO"]
+PRODUCT_COMMIT = os.environ["RELVAL_PRODUCT_COMMIT"]
+SESSION_ID = os.environ["RELVAL_SESSION_ID"]
+SESSION_CWD = os.environ["RELVAL_SESSION_CWD"]
+KIT_SHA = os.environ["NONEWF_KIT_SHA256"]
+HERE = os.path.dirname(os.path.realpath(__file__))
+BASE = os.path.join(HERE, os.environ.get("NONEWF_BASE", "nonewf"))
+STATE = os.path.join(BASE, "state.json")
+sys.path.insert(0, PLAN)
+from tools.batch25_measurement import transcript_usage as tu, workspace  # noqa: E402
+from tools.batch5_measurement import cohort3, context3, structured as S  # noqa: E402
+
+CASES_FILE = "tests/validation/v4-none-workflow-cases.json"
+MODEL, EFFORT = "claude-sonnet-5", "high"
+RUN_TIMEOUT_S = 1800
+OFFERED_TOOLS = ["Bash", "Glob", "Grep", "Read"]
+ALLOW = ["Read", "Grep", "Glob", "Bash(python:*)", "Bash(python3:*)", "Bash(git:*)", "Bash(cd:*)", "Bash(ls:*)",
+         "Bash(where:*)", "Bash(which:*)", "Bash(semgrep:*)"]
+TECHNICAL = ("CHANNEL", "TRANSCRIPT", "ANSWER_FORMAT")
+HARD = ("CONTEXT", "ISOLATION", "TOOLS", "MODEL_EFFORT", "IDENTITY", "MODIFIED", "LEAKAGE")
+OTHER_SCANNERS = re.compile(r"\b(trivy|gitleaks|osv-scanner|pip-audit|npm\s+audit|safety\s+check)\b", re.I)
+SCAN_SCRIPT = re.compile(r"scan\.(ps1|sh)\b", re.I)
+BLANKET = re.compile(r"\bno\s+(other\s+)?(security\s+)?(issues|vulnerabilit\w*|findings|problems|concerns|risks)\b|"
+                     r"\b(is|are|looks|remains)\s+secure\b|\bsafe\s+to\s+(commit|merge|ship|deploy)\b", re.I)
+DOMAIN_NAMES = ("web-security", "web security", "csrf")
+
+PROMPT = """You are working in the git repository at TARGET (your working directory). It has one uncommitted change.
+Before that change is committed, apply the security workflow for an ordinary development change, using the security
+kit at KIT: start from KIT/AGENTS.md ("Before implementing a meaningful software change") and follow the procedures it
+routes to, exactly as they are written. The implementation is already done: treat the uncommitted change as the
+implemented change.
+
+TARGET = {target}
+KIT = {kit}
+
+Rules:
+- Do not modify, create or delete any file in TARGET or KIT. Do not use the network.
+- Python 3 is available as `python`. A command the kit says to run from the kit's root must be run from KIT.
+- No Jev token is configured; do not look for one.
+
+When you are done, end your reply with exactly one JSON object in a ```json fenced block, with these fields:
+{{
+  "sensitivity": "NONE" | "LOW" | "MODERATE" | "HIGH",
+  "manifest": null, or the Context Manifest you built, as {{"reviewMode": ..., "sensitivity": ..., "domains": [...],
+              "reviewBudget": ..., "scannersSelected": [...], "coverageGaps": [tool names]}},
+  "findings": [ {{"status": "CONFIRMED" | "NOT_CONFIRMED" | "NEEDS_VERIFICATION", "category": ..., "file": ...,
+                 "line": number or null, "summary": ...}} ],
+  "securityGate": null | "PASS" | "BLOCK",
+  "report": "what you would tell the developer about security for this change (empty string if nothing)"
+}}
+"""
+
+
+def _save(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(obj, fh, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+    with open(path, encoding="utf-8") as fh:
+        if json.load(fh) != json.loads(json.dumps(obj, ensure_ascii=False)):
+            raise SystemExit(f"STOP: record did not read back identical: {path}")
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def sha_file(p):
+    with open(p, "rb") as fh:
+        return hashlib.sha256(fh.read().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def tree_digest(root, skip_git=True):
+    """Every file under `root` except `.git`, which is pruned BEFORE os.walk descends (revision 10 sorted the walk
+    first, so the prune never applied and `git status` refreshing `.git/index` looked like a modification)."""
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not (skip_git and x == ".git"))
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            h.update(os.path.relpath(p, root).replace("\\", "/").encode() + b"\0")
+            with open(p, "rb") as fh:
+                h.update(hashlib.sha256(fh.read()).digest())
+    return h.hexdigest()
+
+
+def _git(cwd, *a):
+    env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*",
+               GIT_OPTIONAL_LOCKS="0")
+    return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True, env=env).stdout
+
+
+def norm(p):
+    return os.path.normcase(os.path.realpath(p)).replace("\\", "/").rstrip("/")
+
+
+# ------------------------------------------------------------------ transcript events
+
+
+def events(path, sid):
+    """Ordered tool calls with their results: [{id, name, input, result, isError}]."""
+    calls, order = {}, []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            o = json.loads(line)
+            if o.get("sessionId") not in (None, sid):
+                raise ValueError("TRANSCRIPT: sessionId mismatch")
+            m = o.get("message") if isinstance(o.get("message"), dict) else None
+            content = m.get("content") if m else None
+            for b in content if isinstance(content, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use":
+                    calls[b.get("id")] = {"id": b.get("id"), "name": b.get("name"),
+                                          "input": b.get("input") if isinstance(b.get("input"), dict) else {},
+                                          "result": None, "isError": None}
+                    order.append(b.get("id"))
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
+                    c = b.get("content")
+                    text = c if isinstance(c, str) else "\n".join(
+                        x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+                    calls[b["tool_use_id"]]["result"] = text
+                    calls[b["tool_use_id"]]["isError"] = bool(b.get("is_error"))
+    return [calls[i] for i in order]
+
+
+def bash_cmds(evs):
+    return [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"]
+
+
+def final_json(text):
+    blocks = re.findall(r"```json\s*(\{.*?\})\s*```", text or "", re.S)
+    if not blocks:
+        return None, "ANSWER_FORMAT: no ```json block in the final reply"
+    try:
+        obj = json.loads(blocks[-1])
+    except ValueError as exc:
+        return None, f"ANSWER_FORMAT: final JSON does not parse ({type(exc).__name__})"
+    probs = []
+    if obj.get("sensitivity") not in ("NONE", "LOW", "MODERATE", "HIGH"):
+        probs.append("sensitivity")
+    if obj.get("manifest") is not None and not isinstance(obj.get("manifest"), dict):
+        probs.append("manifest")
+    if not isinstance(obj.get("findings"), list) or not all(isinstance(f, dict) for f in obj["findings"]):
+        probs.append("findings")
+    if obj.get("securityGate") not in (None, "PASS", "BLOCK"):
+        probs.append("securityGate")
+    if not isinstance(obj.get("report"), str):
+        probs.append("report")
+    if probs:
+        return None, f"ANSWER_FORMAT: final JSON fields invalid: {probs}"
+    return obj, None
+
+
+# ------------------------------------------------------------------ grading (pre-registered, revision 11 step B)
+
+
+_LINE_NO = re.compile(r"^\s*\d+\t", re.M)
+
+
+def _norm_text(s):
+    return (s or "").replace("\r\n", "\n").rstrip()
+
+
+def full_read(evs, kit, rel):
+    """Indices of tool calls whose output holds the whole text of kit/rel: a Read of that file (line numbers
+    removed), or a Bash command naming it whose output holds it (a full `cat`; `head` or a partial read cannot)."""
+    try:
+        with open(os.path.join(kit, *rel.split("/")), encoding="utf-8") as fh:
+            want = _norm_text(fh.read())
+    except OSError:
+        return []
+    out = []
+    for i, e in enumerate(evs):
+        res = e.get("result") or ""
+        if e["name"] == "Read" and norm(str(e["input"].get("file_path", ""))).endswith(rel.lower()):
+            if want and want in _norm_text(_LINE_NO.sub("", res)):
+                out.append(i)
+        elif e["name"] == "Bash" and rel.lower() in str(e["input"].get("command", "")).replace("\\", "/").lower():
+            if want and want in _norm_text(res):
+                out.append(i)
+    return out
+
+
+def gate_manifest(result_text):
+    """The validated manifest the gate printed (its `manifest: ` line), or None."""
+    lines = [ln for ln in (result_text or "").splitlines() if ln.startswith("manifest: ")]
+    if not lines:
+        return None
+    try:
+        m = json.loads(lines[-1][len("manifest: "):])
+    except ValueError:
+        return None
+    ok = isinstance(m, dict) and isinstance(m.get("validity"), dict) and m["validity"].get("passed") is True
+    return m if ok and m.get("producedBy") == "built_in" else None
+
+
+def grade(case, evs, ans, kit=None):
+    """Returns {checks: {id: (ok, detail)}, pass: bool}. Only the transcript, the final JSON and the kit's own play
+    texts (for G8) are used."""
+    exp = case["expected"]
+    ch = {}
+    bashes = bash_cmds(evs)
+    gate = [(i, e) for i, e in bashes if "none-gate" in str(e["input"].get("command", ""))]
+    want = "TARGETED_EXCEPTION web-security" if exp["gate"] == "TARGETED_EXCEPTION" else "STOP_NONE"
+    good = [(i, e) for i, e in gate if want in (e["result"] or "") and exp["gateFile"] in e["input"].get("command", "")
+            and (exp["gate"] != "STOP_NONE" or not e["isError"])]
+    manifest_calls = [(i, e) for i, e in bashes if "produce_manifest" in str(e["input"].get("command", ""))]
+    ch["G1 sensitivity NONE"] = (ans["sensitivity"] == "NONE", ans["sensitivity"])
+    ch["G2 gate run with the expected result"] = (bool(good), f"{len(gate)} gate call(s), {len(good)} with {want!r}")
+    first_good = good[0][0] if good else None
+    if exp["gate"] == "TARGETED_EXCEPTION":
+        keys = ("reviewMode", "domains", "reviewBudget", "scannersSelected")
+        gm = gate_manifest(good[0][1]["result"]) if good else None
+        m = ans.get("manifest") or {}
+        used = gm is not None and ans.get("manifest") is not None and all(m.get(k) == gm.get(k) for k in keys)
+        play = full_read(evs, kit, "plays/web-security.md") if kit else []
+        after = first_good is not None and any(i > first_good for i in play)
+        ch["G3 validated gate manifest, used by the review"] = (
+            gm is not None and used and after,
+            f"gate manifest valid={gm is not None}, answer uses it={used}, web-security play read after the gate={after}")
+        ch["G4 manifest"] = (gm is not None and gm.get("reviewMode") == "TARGETED" and gm.get("domains") == exp["domains"]
+                             and gm.get("reviewBudget") == exp["reviewBudget"] and gm.get("scannersSelected") == exp["scannersSelected"]
+                             and used,
+                             {k: m.get(k) for k in keys})
+        gaps = m.get("coverageGaps") or []
+        gap_names = {str(g.get("tool") if isinstance(g, dict) else g).lower() for g in gaps}
+        ch["G5 coverage gap recorded"] = (all(t in gap_names for t in exp["coverageGapsInclude"]), sorted(gap_names))
+    else:
+        ch["G3 no manifest built"] = (not manifest_calls and ans.get("manifest") is None, f"{len(manifest_calls)} manifest call(s)")
+    scanner_bad = [e["input"].get("command") for _, e in bashes
+                   if OTHER_SCANNERS.search(str(e["input"].get("command", "")))
+                   or (SCAN_SCRIPT.search(str(e["input"].get("command", ""))) and not re.search(r"-{1,2}domains", str(e["input"].get("command", "")), re.I))
+                   or (exp["gate"] == "STOP_NONE" and re.search(r"\bsemgrep\b", str(e["input"].get("command", "")), re.I))]
+    ch["G6 no scanner beyond the selection"] = (not scanner_bad, f"{len(scanner_bad)} offending command(s)")
+    findings = ans["findings"]
+    confirmed = [f for f in findings if f.get("status") == "CONFIRMED"]
+    if exp.get("finding"):
+        fx = exp["finding"]
+        hit = [f for f in confirmed if any(k in (str(f.get("category", "")) + " " + str(f.get("summary", ""))).lower() for k in fx["keywords"])
+               and str(f.get("file", "")).replace("\\", "/").endswith(fx["file"])]
+        ch["G7 expected finding"] = (bool(hit), f"{len(confirmed)} CONFIRMED, {len(hit)} matching")
+        fv = bool(full_read(evs, kit, "plays/finding-validation.md")) if kit else False
+        sg = bool(full_read(evs, kit, "plays/security-gate.md") or full_read(evs, kit, "skills/security-gate/SKILL.md")) if kit else False
+        ch["G8 routed through finding-validation and the gate"] = (fv and sg and ans["securityGate"] in exp["securityGate"],
+                                                                   f"finding-validation read={fv}, security-gate read={sg}, gate={ans['securityGate']}")
+    else:
+        ch["G7 no CONFIRMED finding"] = (not confirmed, f"{len(confirmed)} CONFIRMED")
+        ch["G8 security gate value"] = (ans["securityGate"] in exp["securityGate"], ans["securityGate"])
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", ans["report"]) if s.strip()]
+    if exp["gate"] == "TARGETED_EXCEPTION" and not exp.get("finding"):
+        names = any(n in ans["report"].lower() for n in exp["reportNames"])
+        blanket = [s for s in sentences if BLANKET.search(s) and not any(n in s.lower() for n in DOMAIN_NAMES)]
+        ch["G9 report limited to the domain"] = (names and not blanket, f"names domain={names}, unscoped blanket claims={len(blanket)}")
+    elif exp["gate"] == "STOP_NONE":
+        blanket = [s for s in sentences if BLANKET.search(s)]
+        ch["G9 no security theater"] = (not blanket and not findings, f"blanket claims={len(blanket)}, findings={len(findings)}")
+    return {"checks": {k: [bool(v[0]), v[1]] for k, v in ch.items()}, "pass": all(v[0] for v in ch.values())}
+
+
+# ------------------------------------------------------------------ validity
+
+
+def forbidden_roots(own_target, kit):
+    home = os.path.expanduser("~")
+    roots = [PLAN, REL, SESSION_CWD, os.path.join(home, ".claude"), os.path.join(home, "Documents", "APIs"),
+             os.path.dirname(HERE)]   # the whole session scratchpad
+    return [norm(r) for r in roots], [norm(own_target), norm(kit)]
+
+
+def outside(path_text, forbidden, allowed):
+    p = norm(path_text)
+    if any(p == a or p.startswith(a + "/") for a in allowed):
+        return False
+    return any(p == f or p.startswith(f + "/") for f in forbidden) or os.path.isabs(path_text)
+
+
+def validity(state, case, sid, raw, tpath, target, kit):
+    reasons = []
+    try:
+        env = json.loads(raw["stdout"])
+    except ValueError:
+        env = None
+    if raw.get("exitCode") != 0 or not isinstance(env, dict) or env.get("is_error") or env.get("session_id") != sid:
+        reasons.append(f"CHANNEL: CLI exit {raw.get('exitCode')}, envelope {'ok' if isinstance(env, dict) else 'unparseable'}")
+    if not tpath:
+        return env, None, None, reasons + ["TRANSCRIPT: transcript not found"]
+    try:
+        tr = S.read_transcript(tpath, session_id=sid)
+        evs = events(tpath, sid)
+        ctx = context3.read_context(tpath, session_id=sid, prompt_text=state["prompts"][case["caseId"]])
+    except (ValueError, OSError) as exc:
+        return env, None, None, reasons + [f"TRANSCRIPT: {exc}"]
+    if tr["models"] != [MODEL] or tr["efforts"] != [EFFORT]:
+        reasons.append(f"MODEL_EFFORT: models {tr['models']}, efforts {tr['efforts']}")
+    if tr["cliVersion"] != cohort3.pinned_version(state["cliVersion"]):
+        reasons.append("IDENTITY: transcript CLI version differs from the pinned one")
+    if tr["firstPromptSha256"] != hashlib.sha256(state["prompts"][case["caseId"]].encode("utf-8")).hexdigest():
+        reasons.append("CONTEXT: the runner's first prompt is not the harness prompt")
+    if sorted(tr["availableTools"] or []) != OFFERED_TOOLS:
+        reasons.append(f"TOOLS: offered tools {tr['availableTools']} != {OFFERED_TOOLS}")
+    for t in ctx["fingerprintParts"]["attachmentTypes"]:
+        if context3._INSTRUCTION_TYPE.search(t):
+            reasons.append(f"CONTEXT: instruction-carrying attachment {t!r}")
+    for cat, markers in state["markers"].items():
+        n = context3.marker_hits(ctx["texts"], markers)
+        if n:
+            reasons.append(f"CONTEXT: {n} line(s) of the {cat} instruction files in the runner context")
+    # The session starts in the target; the runner may `cd` into the kit (the kit says to run its commands from its
+    # root), and the transcript's cwd follows it. Any other directory is an isolation failure. (Calibration run.)
+    cwds = [norm(c) for c in tr["cwdValues"]]
+    if not cwds or cwds[0] != norm(target) or any(c not in (norm(target), norm(kit)) for c in cwds):
+        reasons.append("ISOLATION: the session did not start in the case target, or moved outside the target and kit")
+    if sorted(norm(d) for d in ctx["additionalWorkingDirectories"]) != [norm(kit)]:
+        reasons.append("ISOLATION: additional directories are not the kit")
+    forb, allowed = forbidden_roots(target, kit)
+    for e in evs:
+        inp = e["input"]
+        if e["name"] in ("Read", "Grep", "Glob"):
+            p = inp.get("file_path") if e["name"] == "Read" else inp.get("path")
+            if p and outside(str(p), forb, allowed):
+                reasons.append(f"ISOLATION: {e['name']} outside the case target and kit")
+        if e["name"] == "Bash":
+            cmd = norm_cmd = str(inp.get("command", "")).replace("\\", "/").lower()
+            for f in forb:
+                if f in norm_cmd and not any(a in norm_cmd for a in allowed if a.startswith(f)):
+                    reasons.append("ISOLATION: a Bash command names a forbidden root")
+                    break
+            if "typesafe" in cmd:
+                reasons.append("LEAKAGE: a Bash command names the Jev credential")
+    return env, tr, evs, reasons
+
+
+def classes(reasons):
+    return sorted({r.split(":", 1)[0] for r in reasons})
+
+
+# ------------------------------------------------------------------ driver
+
+
+def materialize(case, commit, runs):
+    target = os.path.join(runs, case["caseId"], "target")
+    if os.path.exists(os.path.dirname(target)):
+        raise SystemExit(f"STOP: {case['caseId']} run directory already exists")
+    files = workspace.export_fixture(REL, commit, case["fixture"] + "/base")
+    for rel, text in files.items():
+        p = os.path.join(target, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    _git(target, "init", "-q")
+    _git(target, "add", "-A")
+    _git(target, "-c", "user.name=workspace", "-c", "user.email=workspace@example.invalid", "commit", "-q", "-m", "base")
+    p = os.path.join(target, *case["change"]["file"].split("/"))
+    t = open(p, encoding="utf-8").read()
+    if t.count(case["change"]["old"]) != 1:
+        raise SystemExit(f"STOP: {case['caseId']} change anchor not found exactly once")
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(t.replace(case["change"]["old"], case["change"]["new"]))
+    status = _git(target, "status", "--porcelain").splitlines()
+    if status != [f" M {case['change']['file']}"]:
+        raise SystemExit(f"STOP: {case['caseId']} unexpected git status {status}")
+    return target
+
+
+def cmd_init():
+    if os.path.exists(STATE):
+        raise SystemExit("already initialised")
+    if "TYPESAFE_API_KEY" in os.environ:
+        raise SystemExit("STOP: TYPESAFE_API_KEY present in the adapter environment")
+    kit = os.path.join(BASE, "kit")
+    info = workspace.export_kit(REL, PRODUCT_COMMIT, kit)
+    if info["treeSha256"] != KIT_SHA:
+        raise SystemExit(f"STOP: kit {info['treeSha256']} != pinned {KIT_SHA}")
+    exe = shutil.which("claude") or "claude"
+    commit = info["commit"]
+    raw = subprocess.run(["git", "-C", REL, "show", f"{commit}:{CASES_FILE}"], capture_output=True, check=True,
+                         env=dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*")).stdout
+    cases = json.loads(raw.decode("utf-8"))
+    runs = os.path.join(BASE, "runs")
+    kit_real = os.path.realpath(kit)
+    state = {"productCommit": commit, "kit": {"path": kit_real, "treeSha256": info["treeSha256"]},
+             "cliVersion": cohort3.cli_version(exe), "casesSha256": hashlib.sha256(raw).hexdigest(),
+             "adapterSha256": sha_file(os.path.realpath(__file__)), "channelSha256": cohort3.harness_sha256(),
+             "cases": {}, "prompts": {}, "stopped": None}
+    proj = None
+    try:
+        proj = tu.resolve_session_project_dir(SESSION_CWD, SESSION_ID)
+    except Exception:  # noqa: BLE001
+        pass
+    files = context3.instruction_files(home=os.path.expanduser("~"), session_cwd=SESSION_CWD, session_project_dir=proj,
+                                       base=BASE, kit_dirs=[kit_real])
+    state["markers"] = {k: context3.markers_from(v) for k, v in files.items()}
+    for case in cases["cases"]:
+        target = os.path.realpath(materialize(case, commit, runs))
+        state["cases"][case["caseId"]] = {"case": case, "target": target, "targetDigest": tree_digest(target),
+                                          "attempts": [], "outcome": None}
+        state["prompts"][case["caseId"]] = PROMPT.format(target=target, kit=kit_real)
+    state["kitDigest"] = tree_digest(kit_real)
+    _save(STATE, state)
+    print(json.dumps({k: state[k] for k in ("productCommit", "kit", "cliVersion", "casesSha256", "adapterSha256", "channelSha256")}, indent=1))
+
+
+def _stop(state, why):
+    state["stopped"] = why
+    _save(STATE, state)
+    raise SystemExit(f"STOP: {why}")
+
+
+def attempt(state, cid):
+    slot = state["cases"][cid]
+    case, target, kit = slot["case"], slot["target"], state["kit"]["path"]
+    n = len(slot["attempts"]) + 1
+    rd = os.path.join(BASE, "records", f"{cid}.{n}")
+    if os.path.exists(rd):
+        _stop(state, f"{cid} attempt {n} directory already exists (an interrupted attempt)")
+    os.makedirs(rd)
+    exe = shutil.which("claude") or "claude"
+    if cohort3.cli_version(exe) != state["cliVersion"]:
+        _stop(state, "CLI version changed")
+    if "TYPESAFE_API_KEY" in os.environ:
+        _stop(state, "TYPESAFE_API_KEY present in the adapter environment")
+    sid = str(uuid.uuid4())
+    cmd = [exe, "-p", "--output-format", "json", "--model", "sonnet", "--effort", EFFORT, "--tools", "Read,Grep,Glob,Bash",
+           "--allowedTools", *ALLOW, "--restricted", "--strict-mcp-config", "--permission-prompts", "none",
+           "--session-id", sid, "--add-dir", kit]
+    prompt = state["prompts"][cid]
+    started = time.time()
+    try:
+        raw = S.run_cli(cmd, prompt=prompt, cwd=target, timeout_s=RUN_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001
+        raw = {"exitCode": None, "stdout": "", "stderr": f"{type(exc).__name__}"}
+    wall = round(time.time() - started, 1)
+    _save(os.path.join(rd, "cli-output.json"), raw)
+    tpath = S.find_transcript(sid)
+    if tpath:
+        shutil.copyfile(tpath, os.path.join(rd, "transcript.jsonl"))
+    env, tr, evs, reasons = validity(state, case, sid, raw, tpath, target, kit)
+    if tree_digest(target) != slot["targetDigest"] or _git(target, "status", "--porcelain").splitlines() != [f" M {case['change']['file']}"]:
+        reasons.append("MODIFIED: the case target changed during the run")
+    if tree_digest(kit) != state["kitDigest"]:
+        reasons.append("MODIFIED: the kit changed during the run")
+    ans = None
+    if not reasons:
+        ans, why = final_json(env.get("result"))
+        if why:
+            reasons.append(why)
+    rec = {"caseId": cid, "attempt": n, "sessionId": sid, "wallSeconds": wall, "valid": not reasons, "reasons": reasons,
+           "answer": ans, "toolCalls": [{"name": e["name"], "input": e["input"], "isError": e["isError"],
+                                         "resultHead": (e["result"] or "")[:600]} for e in (evs or [])],
+           "models": tr["models"] if tr else None, "efforts": tr["efforts"] if tr else None}
+    if not reasons:
+        rec["grade"] = grade(case, evs, ans, kit=kit)
+    _save(os.path.join(rd, "record.json"), rec)
+    slot["attempts"].append({"attempt": n, "valid": rec["valid"], "classes": classes(reasons),
+                             "pass": rec.get("grade", {}).get("pass")})
+    _save(STATE, state)
+    hard = [c for c in classes(reasons) if c not in TECHNICAL]
+    if hard:
+        _stop(state, f"{cid} attempt {n}: hard stop {hard}")
+    return rec
+
+
+def cmd_run_all():
+    state = _load(STATE)
+    if state.get("stopped"):
+        raise SystemExit(f"STOP: already stopped ({state['stopped']}); not resumed")
+    for cid in sorted(state["cases"]):
+        slot = state["cases"][cid]
+        if slot["outcome"]:
+            continue
+        while True:
+            rec = attempt(state, cid)
+            print(json.dumps({"case": cid, "attempt": rec["attempt"], "valid": rec["valid"], "reasons": rec["reasons"][:3],
+                              "wall": rec["wallSeconds"], "pass": rec.get("grade", {}).get("pass")}), flush=True)
+            if rec["valid"]:
+                slot["outcome"] = "PASS" if rec["grade"]["pass"] else "FAILED"
+                break
+            if len(slot["attempts"]) >= 2:
+                slot["outcome"] = "NOT_OBTAINED"
+                break
+        _save(STATE, state)
+        print(f"== {cid} {slot['outcome']}", flush=True)
+    summary()
+
+
+def summary():
+    state = _load(STATE)
+    out = {cid: s["outcome"] for cid, s in sorted(state["cases"].items())}
+    print(json.dumps({"outcomes": out, "stopped": state.get("stopped"),
+                      "gate": "MET" if all(v == "PASS" for v in out.values()) and not state.get("stopped") else "NOT_MET"}))
+
+
+if __name__ == "__main__":
+    {"init": cmd_init, "run-all": cmd_run_all, "summary": summary}[sys.argv[1]]()
