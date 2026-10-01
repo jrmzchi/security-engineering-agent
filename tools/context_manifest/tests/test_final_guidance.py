@@ -104,26 +104,33 @@ class SafeTestingAuthorityTests(unittest.TestCase):
                       "boundaries\" allows (the user explicitly provides and requests it), never inside this pass", skill)
 
 
+_PLAY_TOOL_NAMES = {"semgrep": "semgrep", "trivy": "trivy", "gitleaks": "gitleaks", "osv-scanner": "osv-scanner",
+                    "ecosystem-native audit": "ecosystem-native"}
+
+
 def _play_scanner_map():
+    """The play's table, every tool named in it. A row's tool list ends at a "(" (the rest is a note), and an
+    unknown tool name is an error -- so a tool added to the play alone makes the comparison fail."""
     t = _read("plays", "scanner-selection.md")
     block = t[t.index("Domain                   Tool(s) that run"):]
     block = block[:block.index("```")]
-    names = {"semgrep": "semgrep", "trivy": "trivy", "gitleaks": "gitleaks", "osv-scanner": "osv-scanner",
-             "ecosystem-native audit": "ecosystem-native"}
-    out, cur = {}, None
+    rows, cur = {}, None
     for line in block.split("\n")[2:]:
         if not line.strip():
             continue
         if not line.startswith(" "):
             cur, tools = line.split(None, 1)
-            out[cur] = set()
+            rows[cur] = tools
         else:
-            tools = line
-        for part in tools.split(","):
+            rows[cur] += " " + line.strip()
+    out = {}
+    for domain, text in rows.items():
+        out[domain] = set()
+        for part in text.split("(", 1)[0].split(","):
             key = part.strip().lower()
-            for n, v in names.items():
-                if key.startswith(n):
-                    out[cur].add(v)
+            if key not in _PLAY_TOOL_NAMES:
+                raise AssertionError(f"unknown tool {key!r} in the play's row for {domain}")
+            out[domain].add(_PLAY_TOOL_NAMES[key])
     return out
 
 
@@ -197,7 +204,8 @@ class ConfidenceAndManifestWordingTests(unittest.TestCase):
         self.assertNotIn("(the only fallback condition,", _flat(_read("plays", "review-budget.md")))
 
 
-_REF = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.md)`'s\s+[\"“]([^\"”]{3,90})[\"”]")
+# `<path>.md`'s "<text>", `skills/<name>`'s "<text>" (that skill's SKILL.md), and the same without backticks.
+_REF = re.compile(r"(?<![\w/])`?((?:plays|skills|agents|integrations|templates|references|tests|tools)/[\w./-]*[\w-]|[A-Z]+\.md)`?'s\s+[\"“]([^\"”]{3,90})[\"”]")
 
 
 def _norm(s):
@@ -216,15 +224,28 @@ class ReferenceTests(unittest.TestCase):
                 with open(p, encoding="utf-8") as fh:
                     flat = _flat(fh.read())
                 for m in _REF.finditer(flat):
+                    path = m.group(1)
+                    if path.startswith("skills/") and not path.endswith(".md"):
+                        path = path.rstrip("/") + "/SKILL.md"
+                    elif not path.endswith(".md"):
+                        continue                       # a code file, or a directory other than a skill
                     seen += 1
-                    target = next((c for c in (os.path.join(REPO, m.group(1)), os.path.join(d, m.group(1)))
-                                   if os.path.isfile(c)), None)
+                    target = next((c for c in (os.path.join(REPO, path), os.path.join(d, path)) if os.path.isfile(c)), None)
                     if target is None:
-                        bad.append((os.path.relpath(p, REPO), m.group(1), "no such file"))
+                        bad.append((os.path.relpath(p, REPO), path, "no such file"))
                         continue
                     with open(target, encoding="utf-8") as fh:
-                        if _norm(m.group(2)) not in _norm(fh.read()):
-                            bad.append((os.path.relpath(p, REPO), m.group(1), m.group(2)))
+                        text = fh.read()
+                    cited = _norm(m.group(2))
+                    if len(cited.split()) <= 1:
+                        # a one-word citation must name a heading or a bold step label, not merely occur somewhere
+                        heads = [_norm(h) for h in re.findall(r"(?m)^#+ (.+)$", text)]
+                        labels = [_norm(x) for x in re.findall(r"\*\*([^*\n]{1,80})\*\*", text)]
+                        ok = any(h.startswith(cited) for h in heads + labels)
+                    else:
+                        ok = cited in _norm(text)
+                    if not ok:
+                        bad.append((os.path.relpath(p, REPO), path, m.group(2)))
         self.assertGreater(seen, 100)
         self.assertEqual(bad, [])
 
@@ -234,7 +255,7 @@ class ReferenceTests(unittest.TestCase):
         rows = [ln for ln in doc.split("\n") if re.match(r"^\| [TXR]\d+ \|", ln)]
         self.assertEqual(len(rows), 13 + 4 + 6)
         for ln in rows:
-            self.assertNotRegex(ln, r"\(?(?:play )?:\d+(?:–\d+)?\)", ln[:8])
+            self.assertNotRegex(ln, r"\(?(?:play )?:\d+(?:[-–]\d+)?\)|\bline \d+", ln[:8])
         heads = {h.strip() for h in re.findall(r"(?m)^#{2,3} (.+)$", play)}
         cited = set(re.findall(r"\(§ ([^)]+)\)", doc))
         self.assertTrue(cited)

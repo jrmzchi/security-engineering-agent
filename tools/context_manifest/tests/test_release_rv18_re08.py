@@ -230,7 +230,8 @@ class TargetedNoneFloorTests(unittest.TestCase):
         wf = _flat(_read("plays", "secure-development-workflow.md"))
         self.assertIn("One exception: when the scope shows both an ambient browser credential and a state-changing "
                       "endpoint", wf)
-        self.assertIn("review web-security only (read its play), at the MINIMAL budget", wf)
+        self.assertIn("read web-security's play (a minimum: a concrete candidate of another domain is still judged "
+                      "and reported), at the MINIMAL budget", wf)
         cd = _flat(_read("plays", "security-change-detection.md"))
         self.assertIn("**One exception:** when the scope shows both halves of a signal pair", cd)
         self.assertIn("with one signal-pair exception for NONE", _read("AGENTS.md"))

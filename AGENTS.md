@@ -58,8 +58,8 @@ Checking what else depends on a changed shared component, beyond
 the diff itself
     -> skills/security-impact-analysis/SKILL.md
 
-Multiple confirmed findings in the same area might combine into a
-more serious attack chain
+Multiple findings in the same area that are not REJECTED might combine
+into a more serious attack chain
     -> skills/attack-chain-analysis/SKILL.md
 
 A confirmed CRITICAL/complex-control finding or a HIGH/CRITICAL

@@ -71,14 +71,14 @@ IDOR is HIGH (one user's data), but demonstrating trivial, scalable
 enumeration of *every* record changes this from an isolated incident
 to a systemic one. This is the same "combined severity exceeds any
 component's own severity" shape as that play's own flagship worked
-example, applied to a HIGH+LOW pair reaching CRITICAL instead of a
+example, applied to a HIGH+INFORMATIONAL pair reaching CRITICAL instead of a
 MEDIUM+MEDIUM pair reaching CRITICAL — the arithmetic isn't
 mechanical, the reasoning about actual attacker capability is what
 matters.
 
 **Adversarial Validation**: this chain is itself the multi-finding-
 chain trigger from `plays/adversarial-validation.md`'s trigger list —
-applied to the precondition linking steps 2 and 3 (does a way exist to
+applied to the precondition linking steps 1 and 2 (does a way exist to
 reach large-scale exposure some other way that skips the missing-
 authorization step, e.g. a bulk-export endpoint that bypasses
 per-record checks differently?). No such alternate route exists in

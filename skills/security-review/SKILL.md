@@ -346,7 +346,8 @@ Final findings
    Feedback record existed at all. A reused conclusion is never
    presented as freshly re-validated — the audit trail records which
    record ID was reused. Once
-   multiple findings are CONFIRMED, check
+   two or more findings in the same area are not REJECTED (CONFIRMED or
+   `NEEDS_VERIFICATION`), check
    `plays/attack-chain-analysis.md`'s concrete test for whether any of
    them combine into a more serious chain — do this before the next
    sentence, since a discovered chain is itself one of

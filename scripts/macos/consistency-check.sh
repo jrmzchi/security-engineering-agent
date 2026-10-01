@@ -88,6 +88,10 @@ mapfile -d '' MD_FILES < <(find "$REPO_ROOT" \( "${PRUNE_ARGS[@]}" \) -prune -o 
 # more subprocess spawns for no benefit.
 if [ "${#MD_FILES[@]}" -gt 0 ]; then
     while IFS='|' read -r category pattern description || [ -n "$category" ]; do
+        # Same line handling as scripts/windows/consistency-check.ps1: a CRLF checkout's \r and
+        # surrounding whitespace do not make a blank or indented comment line malformed.
+        category="${category%$'\r'}"; pattern="${pattern%$'\r'}"; description="${description%$'\r'}"
+        category="$(printf '%s' "$category" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         case "$category" in \#*|"") continue ;; esac
         case "$category" in
             STALE_TERM|VOCABULARY|DEPRECATED_PATTERN) ;;
@@ -114,7 +118,7 @@ if [ "${#MD_FILES[@]}" -gt 0 ]; then
             echo "  ${file#$REPO_ROOT/}:$lineno"
             echo "  \"$(trim "$content")\""
             HITS=$((HITS + 1))
-        done < <(grep -inHE "$pattern" -- "${MD_FILES[@]}" 2>/dev/null)
+        done < <(grep -inHE -e "$pattern" -- "${MD_FILES[@]}" 2>/dev/null)
     done < "$PATTERNS_FILE"
 
     # --- BROKEN_REFERENCE: backtick-quoted path existence -------------------

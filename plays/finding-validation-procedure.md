@@ -292,9 +292,12 @@ anything else.
 **Rule — code outside the review scope that decides the outcome.** `[V4
 final]` The rule above covers unseen *callers*. This one covers the other
 direction: code the reviewed path depends on that the review scope does
-not contain — a callee or data-access implementation, middleware,
-hosting or routing configuration, or a policy layer. Such code is
-neither assumed to provide a control nor assumed to lack one. A control,
+not contain — a callee or data-access implementation the reviewed code
+visibly calls, or middleware, hosting, routing or a policy layer the
+reviewed code visibly references or registers. A layer the reviewed code
+does not reference is not part of this rule: it neither blocks nor
+supports a finding. Such code is neither assumed to provide a control
+nor assumed to lack one. A control,
 middleware or execution path the review scope does not contain is not
 assumed to exist, and an impact that depends on it is not CONFIRMED; nor
 is a missing control assumed where the code that would hold it is not in
@@ -306,8 +309,9 @@ the outcome depends on code the scope does not contain
        (e.g. "IOrderRepository.GetById is not in the scope; whether it
        filters by the caller decides whether another user's order is
        returned")
-    -> the same for an impact that needs an unseen enabling step (e.g.
-       hosting that would serve an uploaded file)
+    -> the same for an impact that needs an unseen enabling step (e.g. an
+       upload under a web-root-like directory whose hosting is not in the
+       scope: plays/file-security.md's "Uploads")
 the deciding code or configuration is in the scope
     -> judge it on that evidence: a control shown absent on the path is
        CONFIRMED; a control shown present on every path is REJECTED
@@ -317,5 +321,8 @@ the deciding code or configuration is in the scope
 reviewed code shows THIS object being returned or acted on; a lookup
 whose filtering would live in code outside the scope does not show that.
 The injection-class presumption above is unchanged: it is decided by the
-evidence AT the sink, which is in the scope.
+evidence AT the sink, which is in the scope. The exposure-type findings
+keep their exception above (a reachable known-CVE dependency is not
+downgraded because the library's code is outside the scope); this rule
+does not relax the chain for anything else.
 <!-- END verbatim from plays/finding-validation.md -->

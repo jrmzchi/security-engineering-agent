@@ -38,7 +38,7 @@ same code. A reviewer that reports the same outcome for both halves of a pair ha
 
 ### Traces (author's hand trace against the play text at the Batch 4 commit)
 
-Anchors are `plays/enterprise-identity-security.md` line numbers.
+Anchors are section headings of `plays/enterprise-identity-security.md`, each written as a section sign followed by the heading.
 
 | # | Fixture | Evidence in the fixture | Rule applied | Result |
 |---|---|---|---|---|

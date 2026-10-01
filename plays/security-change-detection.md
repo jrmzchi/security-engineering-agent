@@ -20,9 +20,10 @@ Action: **no security workflow.** Do not run a scanner, do not load a
 play, do not produce a security summary for this change. **One
 exception:** when the scope shows both halves of a signal pair in
 "Domains a signal pair requires" below, the pair's domain is still
-required. The NONE gate below builds its TARGETED manifest; review that
-domain only (read its play), at the MINIMAL budget. The pair adds that one domain;
-it confirms nothing.
+required. The NONE gate below builds its TARGETED manifest; read that
+domain's play (a minimum, as everywhere: a concrete candidate of another domain seen in the
+code is still judged and reported, `skills/security-review` step 5), at the MINIMAL budget.
+The pair adds that one domain; it confirms nothing.
 
 **`[V4 release hardening]` Run the NONE gate before stopping.** A NONE
 classification of the actual diff does not stop the workflow by
@@ -266,5 +267,5 @@ pad the response with unnecessary security framing — see
 `plays/secure-development-workflow.md`'s completion-summary guidance.
 **Except the signal-pair exception, which reports what it checked**, as
 the NONE action says: a finding like any finding, or one line for no
-finding, limited to that domain. A NONE gate that did not run is also
+finding, naming that domain and making no claim about any other. A NONE gate that did not run is also
 stated in one line. Neither is a security summary of the change.

@@ -464,7 +464,9 @@ class DocumentTests(unittest.TestCase):
                        "do not stop at NONE, and do not write a manifest yourself. Review that domain by hand at the MINIMAL budget, and report that no validated manifest exists as a coverage gap.",
                        "With no manifest there is no scanner selection: run no scanner, and record the missing manifest in `coverageGaps`.",
                        "Both halves found: take the exception without a manifest, as for a manifest that could not be built",
-                       "The NONE gate below builds its TARGETED manifest; review that domain only (read its play), at the MINIMAL budget.",
+                       "The NONE gate below builds its TARGETED manifest; read that domain's play (a minimum, as everywhere: a concrete "
+                       "candidate of another domain seen in the code is still judged and reported, `skills/security-review` "
+                       "step 5), at the MINIMAL budget.",
                        "do not stop silently. An `unread:` line saying a file \"cannot be decoded reliably\"",
                        "is a file that is not plain UTF-8 text",
                        "The gate gives this only when every file was read, every file is plain UTF-8 text",
@@ -524,9 +526,11 @@ class DocumentTests(unittest.TestCase):
         the exception's domain a boundary must be gone."""
         cd = _flat(_read("plays", "security-change-detection.md"))
         sr = _flat(_read("skills", "security-review", "SKILL.md"))
+        wf = _flat(_read("plays", "secure-development-workflow.md"))
         for old in ("the pair's domain only: its play and no other", "Say nothing about other domains",
-                    "The review covers that domain only", "no finding is one line limited to that domain"):
-            self.assertNotIn(old, cd + sr)
+                    "The review covers that domain only", "no finding is one line limited to that domain",
+                    "review that domain only", "review web-security only", "for no finding, limited to that domain"):
+            self.assertNotIn(old, cd + sr + wf)
         self.assertIn("its play is the one read (a minimum, as everywhere: a concrete candidate of another domain seen "
                       "in the code is still judged by that domain's play and reported", cd)
         self.assertIn("Its one domain is the play to read, a minimum as everywhere (step 5: a concrete candidate of "

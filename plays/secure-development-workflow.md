@@ -57,7 +57,9 @@ NONE     -> stop here. No design, no review, no scanner, no summary.
             credential and a state-changing endpoint (plays/security-
             change-detection.md "Domains a signal pair requires"), use
             the TARGETED manifest the NONE gate builds (below) and
-            review web-security only (read its play), at the MINIMAL budget. No design step.
+            read web-security's play (a minimum: a concrete candidate of
+            another domain is still judged and reported), at the MINIMAL
+            budget. No design step.
             Before stopping, run the NONE gate on the change's files
             (from the kit's root: python -m tools.context_manifest.cli
             none-gate --root <repository root> <file>...). Only exit 0

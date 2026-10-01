@@ -255,8 +255,8 @@ not an absence of one — a chain carries no `CONFIRMED` status of its
 own to gate inclusion on).
 
 `skills/security-review/SKILL.md`'s workflow (step 7) and `AGENTS.md`'s
-routing summary (step 7) both call this play once multiple findings
-are CONFIRMED in the same area, before deciding which of them
+routing summary (step 7) both call this play once two or more findings
+in the same area are not REJECTED (CONFIRMED or `NEEDS_VERIFICATION`), before deciding which of them
 additionally need `plays/adversarial-validation.md`'s checklist — see
 that play's "Relationship to Adversarial Validation" above for why a
 discovered chain is itself one of that checklist's triggers.

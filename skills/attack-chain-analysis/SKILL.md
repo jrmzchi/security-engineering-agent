@@ -1,6 +1,6 @@
 ---
 name: attack-chain-analysis
-description: Determine whether multiple confirmed findings combine into a more serious attack chain than any of them individually suggest, and structure that chain with preconditions, ordered steps, boundary transitions, and combined severity. Use after a review has produced multiple CONFIRMED findings in the same area, to check whether they interact rather than treating each in isolation.
+description: Determine whether multiple findings combine into a more serious attack chain than any of them individually suggest, and structure that chain with preconditions, ordered steps, boundary transitions, and combined severity. Use after a review has produced two or more findings in the same area that are not REJECTED (CONFIRMED or NEEDS_VERIFICATION), to check whether they interact rather than treating each in isolation.
 ---
 
 # Attack Chain Analysis
@@ -12,7 +12,8 @@ chaining" section rather than replacing it.
 
 ## When to use
 
-- Multiple CONFIRMED findings exist in the same area of a review, and
+- Two or more findings that are not REJECTED (CONFIRMED or
+  `NEEDS_VERIFICATION`) exist in the same area of a review, and
   exploiting one plausibly enables reaching another
 - Not needed for a single isolated finding, or for findings with no
   plausible causal connection — see "When a chain is real" below before
