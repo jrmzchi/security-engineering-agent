@@ -6,7 +6,9 @@
   The two local-only RU-3 files are copied from `<local dir>`: the protocol, which names a private project and is
   therefore never committed, and its reviewer prompt, kept beside it.
 - `<R>/plan`: the top-level modules of the channel packages, from `git archive <planning commit>`, tests excluded.
-- `<draft.json>`: every pin except the 52 input pins, which `relval.py pins` then produces from a pin-generation base.
+- `<draft.json>`: every pin except the input pins: the 52 case workspaces, the NONE case file and case targets, and
+  the RU-3 case target. `relval.py pins cases|nonewf|ru3` then produces them from pin-generation bases that never
+  run a model.
 
 Nothing is read from a working tree. The draft is not a run config until it is committed with its input pins, and
 relval.py re-checks every pin on every command, so this script is a convenience, not a trust anchor.
@@ -73,7 +75,7 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
     exes = relval.cli_executables()
     draft = {
         "version": relval.CONFIG_VERSION,
-        "note": "V4 final validation run config (revision 15). Pins only; no local paths.",
+        "note": "V4 final validation run config (revision 16). Pins only; no local paths.",
         "productCommitAtPinning": commit,
         "kitSha256": kit["treeSha256"],
         "interpreter": {"version": sys.version,
@@ -86,12 +88,12 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
                 "executables": {k: closure.file_sha(v, binary=True) for k, v in exes.items()}},
         "corpus": {"version": relval.CORPUS_VERSION, "manifest": corpus_path,
                    "sha256": hashlib.sha256(git(release, "show", f"{commit}:{corpus_path}")).hexdigest()},
-        "roles": {"main": {"base": "final15", "canary": list(relval.REQUIRED_CANARY)},
-                  "repeat": {"base": "repeat15", "only": list(relval.REQUIRED_REPEAT)}},
-        "ru3": {"base": "realuse15",
+        "roles": {"main": {"base": "final16", "canary": list(relval.REQUIRED_CANARY)},
+                  "repeat": {"base": "repeat16", "only": list(relval.REQUIRED_REPEAT)}},
+        "ru3": {"base": "realuse16",
                 "protocolSha256": closure.file_sha(os.path.join(run, "realuse5-protocol.json")),
                 "reviewPromptSha256": closure.file_sha(os.path.join(run, "realuse5-r5-review-prompt.md"))},
-        "nonewf": {"base": "nonewf15"},
+        "nonewf": {"base": "nonewf16"},
     }
     probs = relval.config_problems(draft, need_pins=False)
     if probs:

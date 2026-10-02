@@ -27,6 +27,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -134,7 +135,7 @@ class ConfigShape(unittest.TestCase):
         c = unit_config(); del c["nonewf"]["casesSha256"]; bad.append(c)
         c = unit_config(); c["nonewf"]["targetDigests"] = {}; bad.append(c)
         c = unit_config(); del c["ru3"]["targetDigests"]; bad.append(c)
-        for name in ("tools", "closure", "relman", "caseval", "Pins15", "kit"):
+        for name in ("tools", "closure", "relman", "caseval", "Pins16", "kit"):
             c = unit_config(); c["roles"]["main"]["base"] = name; bad.append(c)
         for i, cfg in enumerate(bad):
             with self.subTest(i=i):
@@ -404,7 +405,7 @@ class SubprocessGuard(unittest.TestCase):
         self.assertEqual(closure.resolve_program(sys.executable), sys.executable)
 
 
-# ------------------------------------------------------------------ runner command evidence (user decision 2026-10-01)
+# ------------------------------------------------------------------ runner command evidence (user decisions 2026-10-01/02)
 import runner_evidence as RE  # noqa: E402
 
 
@@ -412,19 +413,19 @@ def _n(p):
     return os.path.normcase(os.path.realpath(p))
 
 
+def _msys(p):
+    """A Windows path as a Git Bash user writes it: C:\\x\\y -> /c/x/y."""
+    p = os.path.realpath(p).replace("\\", "/")
+    return f"/{p[0].lower()}{p[2:]}" if re.match(r"^[A-Za-z]:/", p) else p
+
+
 class RunnerEvidenceUnit(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="t15re-")
+        self.d = tempfile.mkdtemp(prefix="t16re-")
         self.kit = os.path.join(self.d, "kit")
         os.makedirs(os.path.join(self.kit, "plays"))
         with open(os.path.join(self.kit, "plays", "web-security.md"), "w") as fh:
             fh.write("# play\n")
-        self.py = os.path.join(self.d, "py", "python.exe")
-        os.makedirs(os.path.dirname(self.py))
-        open(self.py, "wb").write(b"MZ-fake")
-        self.interps = {"python": {"token": "python", "path": self.py, "confirmable": True, "sha256": "x"},
-                        "python3": {"token": "python3", "path": "C:/W/WindowsApps/python3.exe", "confirmable": False,
-                                    "why": "an app-execution alias"}}
 
     def tearDown(self):
         rmtree(self.d)
@@ -434,7 +435,7 @@ class RunnerEvidenceUnit(unittest.TestCase):
         self.assertEqual(segs, [["cd", "/c/k"], ["python", "-m", "tools.context_manifest.cli", "none-gate", "a.cs"],
                                 ["ls"]])
         for bad in ("python x | head", "python x > o", "python $(cat a)", "python `a`", "(cd k; python x)",
-                    "a || b", "python x &", "python x\npython y"):
+                    "a || b", "python x &", "python x\npython y", "cd $HOME && python x", "cd k 2>/dev/null; python x"):
             with self.subTest(bad=bad):
                 self.assertIsNone(RE.segments(bad))
 
@@ -446,44 +447,52 @@ class RunnerEvidenceUnit(unittest.TestCase):
         t.run("cd $(pwd)/x | true")
         self.assertIsNone(t.cwd)                                   # an unparseable cd: the directory is unknown
 
-    def test_interpreter_call_rules(self):
-        kit, cli = _n(self.kit), RE.KIT_CLI_MODULE
-        probs, info = RE.python_call(["python", "-m", cli, "none-gate", "a"], kit, self.interps, kit)
-        self.assertEqual((probs, info["kind"]), ([], "kitcli"))
-        probs, _ = RE.python_call(["python", "-m", cli, "none-gate", "a"], _n(self.d), self.interps, kit)
-        self.assertIn("not run from the pinned kit", " ".join(probs))
-        probs, _ = RE.python_call([f"PYTHONPATH={self.kit}", "python", "-m", cli, "x"], _n(self.d), self.interps, kit)
-        self.assertEqual(probs, [])
-        for seg, text in (([f"PATH={self.d}", "python", "-m", cli], "sets PATH"),
-                          (["PYTHONPATH=/elsewhere", "python", "-m", cli], "PYTHONPATH does not start"),
-                          (["python3", "-m", cli, "x"], "app-execution alias"),
-                          (["C:/other/python.exe", "-m", cli, "x"], "other than the recorded")):
-            with self.subTest(seg=seg):
-                probs, _ = RE.python_call(seg, kit, self.interps, kit)
-                self.assertIn(text, " ".join(probs))
-        self.assertEqual(RE.python_call(["git", "status"], kit, self.interps, kit), ([], None))
+    def test_msys_paths_are_converted_as_git_bash_does(self):
+        if os.name != "nt":
+            self.skipTest("MSYS conversion is Windows-only")
+        self.assertEqual(RE.msys_arg("/c/Users/x"), "C:/Users/x")
+        self.assertEqual(RE.msys_arg("--root=/d/t"), "--root=D:/t")
+        self.assertIsNone(RE.msys_arg("/tmp/x"))                   # MSYS root mapping is not reproduced
+        self.assertEqual(RE.msys_arg("Program.cs"), "Program.cs")
 
-    def test_the_runner_interpreter_is_resolved_and_hashed_never_run(self):
-        apps = os.path.join(self.d, "WindowsApps")
-        os.makedirs(apps)
-        open(os.path.join(apps, "python3.exe"), "wb").write(b"alias")
-        env = {"PATH": os.pathsep.join([os.path.dirname(self.py), apps]), "APPDATA": self.d}
-        r = RE.resolve_runner_interpreters(env)
-        self.assertTrue(r["python"]["confirmable"])
-        self.assertEqual(r["python"]["sha256"], hashlib.sha256(b"MZ-fake").hexdigest())
-        self.assertFalse(r["python3"]["confirmable"])
-        os.makedirs(os.path.join(os.path.dirname(self.py), "Lib", "site-packages", "tools"))
-        open(os.path.join(os.path.dirname(self.py), "Lib", "site-packages", "tools", "__init__.py"), "w").close()
-        self.assertIn("shadow", RE.resolve_runner_interpreters(env)["python"]["why"])
-        self.assertEqual(RE.environment_problems({"PYTHONPATH": "x", "PYTHONHOME": ""}), ["PYTHONPATH"])
+    def test_the_one_supported_form(self):
+        kit = _n(self.kit)
+        ok = 'python -m tools.context_manifest.cli none-gate --root "/c/t" Program.cs'
+        for cmd in (f'cd "{self.kit}" && {ok}', f'cd "{_msys(self.kit)}"; {ok}'):
+            with self.subTest(cmd=cmd):
+                args, cwd = RE.standard_call(RE.Tracker(self.d).run(cmd), kit)
+                self.assertEqual((cwd, args[0]), (kit, "none-gate"))
+        t = RE.Tracker(self.d)
+        t.run(f'cd "{self.kit}"')
+        self.assertIsNotNone(RE.standard_call(t.run(ok), kit)[0])   # cwd from an earlier call
+        bad = {
+            "not from the kit": ok,
+            "python -c wrapper": f'cd "{self.kit}" && python -c "import subprocess"',
+            "other subcommand": f'cd "{self.kit}" && python -m tools.context_manifest.cli scope-coverage-check',
+            "env assignment": f'cd "{self.kit}" && PYTHONPATH=x python -m tools.context_manifest.cli none-gate a',
+            "other program first": f'cd "{self.kit}" && ls && {ok}',
+            "interpreter path": f'cd "{self.kit}" && C:/py/python.exe -m tools.context_manifest.cli none-gate a',
+            "posix root path": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root /tmp/t a',
+            "glob": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate *.cs',
+            "tilde": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root ~/t a.cs',
+            "tilde after =": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root=~/t a.cs',
+            "pipe": f'cd "{self.kit}" && {ok} | cat',
+        }
+        for why, cmd in bad.items():
+            with self.subTest(why=why):
+                args, detail = RE.standard_call(RE.Tracker(self.d).run(cmd), kit)
+                self.assertIsNone(args, cmd)
 
-    def test_decisive_lines_and_hook_records(self):
-        out = 'NONE_GATE\nTARGETED_EXCEPTION web-security\nreason: r\nmanifest: {"reviewMode": "TARGETED", ' \
-              '"domains": ["web-security"], "validity": {"passed": true}, "producedBy": "built_in"}\n'
-        action, man = RE.decisive_lines(out)
-        self.assertEqual(action, "TARGETED_EXCEPTION web-security")
-        self.assertEqual((man["reviewMode"], man["validityPassed"]), ("TARGETED", True))
-        self.assertEqual(RE.decisive_lines("MANIFEST_ERROR\nreason: x"), ("MANIFEST_ERROR", None))
+    def test_the_runner_result_and_its_exit_status(self):
+        self.assertEqual(RE.runner_result({"result": "NONE_GATE\nSTOP_NONE\n", "isError": False}),
+                         (0, "NONE_GATE\nSTOP_NONE\n"))
+        self.assertEqual(RE.runner_result({"result": "Exit code 1\nNONE_GATE\n", "isError": True}),
+                         (1, "NONE_GATE\n"))
+        self.assertIsNone(RE.runner_result({"result": "Permission for this tool use was denied.", "isError": True})[0])
+        self.assertIsNone(RE.runner_result({"result": "x [truncated]", "isError": False})[0])
+        self.assertIsNone(RE.runner_result({"result": None, "isError": False})[0])
+
+    def test_hook_records(self):
         t = os.path.join(self.d, "t.jsonl")
         with open(t, "w") as fh:
             fh.write(json.dumps({"type": "assistant"}) + "\n")
@@ -491,32 +500,30 @@ class RunnerEvidenceUnit(unittest.TestCase):
             fh.write(json.dumps({"type": "attachment", "attachment": {"type": "hook_success"}}) + "\n")
         self.assertEqual(RE.hook_records(t), 2)
 
-    def test_reads_and_unsupported_sources(self):
+    def test_deliveries(self):
         kit = _n(self.kit)
         play = os.path.join(self.kit, "plays", "web-security.md")
-        ok = lambda e, step=None: RE.check_call(e, step, self.interps, kit, None, None, {},  # noqa: E731
-                                                recompute_output=True)[0]
+        ok = lambda e, step=None: RE.check_delivery(e, step, kit)[0]                       # noqa: E731
         self.assertTrue(ok({"name": "Read", "input": {"file_path": play}}))
         self.assertFalse(ok({"name": "Read", "input": {"file_path": os.path.join(self.d, "copy.md")}}))
-        bash = lambda cmd: {"name": "Bash", "input": {"command": cmd}}                     # noqa: E731
+        bash = {"name": "Bash", "input": {"command": "x"}}
         t = RE.Tracker(self.d)
-        self.assertTrue(ok(bash("x"), t.run(f'python -c "print(open(r\'{play}\').read())"')))
+        self.assertTrue(ok(bash, t.run(f'python -c "print(open(r\'{play}\').read())"')))
         other = os.path.join(self.d, "copy.md")
         open(other, "w").write("# play\n")
-        self.assertFalse(ok(bash("x"), t.run(f'python -c "print(open(r\'{other}\').read())"')))
-        self.assertFalse(ok(bash("x"), None))                                          # unparseable command
-        self.assertFalse(ok(bash("x"), t.run(f'git show HEAD:{play}')))                 # not an interpreter
-        # a chain whose output may come from another program than the interpreter call
-        self.assertFalse(ok(bash("x"), t.run(f'git show HEAD:x && python -c "print(open(r\'{play}\').read())"')))
-        self.assertFalse(ok(bash("x"), t.run(f'python3 -c "print(open(r\'{play}\').read())"')))
+        self.assertFalse(ok(bash, t.run(f'python -c "print(open(r\'{other}\').read())"')))
+        self.assertFalse(ok(bash, None))                                              # unparseable command
+        self.assertFalse(ok(bash, t.run(f'git show HEAD:{play}')))                    # not an interpreter
+        self.assertFalse(ok(bash, t.run(f'git show HEAD:x && python -c "print(open(r\'{play}\').read())"')))
 
 
 @unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT"), "needs the embedded interpreter and RELVAL_TEST_PRODUCT")
 class RunnerEvidenceRecompute(unittest.TestCase):
-    """A decisive kit CLI output is confirmed only when the trusted re-computation on the pinned kit matches it."""
+    """A decisive gate or manifest output counts only when the trusted re-computation on the pinned kit gives the same
+    complete output and exit status, from the one supported call form."""
 
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="t15rc-")
+        self.d = tempfile.mkdtemp(prefix="t16rc-")
         self.run_dir = os.path.join(self.d, "run")
         os.makedirs(self.run_dir)
         for n in ("closure.py", "kitcli.py"):
@@ -531,56 +538,198 @@ class RunnerEvidenceRecompute(unittest.TestCase):
         os.makedirs(self.target)
         with open(os.path.join(self.target, "Program.cs"), "w") as fh:
             fh.write('builder.Services.AddAuthentication().AddCookie();\napp.MapPost("/x", () => 1);\n')
+        with open(os.path.join(self.target, "site.css"), "w") as fh:
+            fh.write("body { color: red; }\n")
         self.env = dict(os.environ, RELVAL_KIT_SHA256=closure.kit_tree_sha256(self.kit))
         self.kitcli = os.path.join(self.run_dir, "kitcli.py")
-        self.interps = {"python": {"path": sys.executable, "confirmable": True, "sha256": "x"}}
-        self.cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
+        self.gate = f'python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
+        self.cmd = f'cd "{self.kit}" && {self.gate}'
+        self.code, self.out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                           ["none-gate", "--root", self.target, "Program.cs"], self.env)
 
     def tearDown(self):
         rmtree(self.d)
 
+    def result(self, code, out):
+        return ("Exit code %d\n" % code + out) if code else out
+
     def check(self, result, is_error, cmd=None):
         e = {"name": "Bash", "input": {"command": cmd or self.cmd}, "result": result, "isError": is_error}
         step = RE.Tracker(self.target).run(cmd or self.cmd)
-        return RE.check_call(e, step, self.interps, _n(self.kit), self.kitcli, sys.executable, self.env,
-                             recompute_output=True)
+        return RE.check_decisive_output(e, step, _n(self.kit), self.kitcli, sys.executable, self.env)
 
-    def test_matching_output_is_confirmed_and_a_changed_one_is_not(self):
-        out, code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                      ["none-gate", "--root", self.target, "Program.cs"], self.env)
-        self.assertIsNone(err)
-        self.assertIn("TARGETED_EXCEPTION web-security", out)
-        self.assertEqual(self.check(out, code != 0), (True, "kit CLI output matches the trusted re-computation"))
-        self.assertFalse(self.check(out.replace("TARGETED_EXCEPTION web-security", "STOP_NONE"), code != 0)[0])
-        self.assertFalse(self.check(out, code == 0)[0])                                  # exit status differs
-        self.assertFalse(self.check(out, code != 0, cmd=self.cmd.replace("python -m", "python3 -m"))[0])
+    def test_the_exact_output_is_confirmed(self):
+        self.assertEqual(self.code, 1)
+        self.assertIn("TARGETED_EXCEPTION web-security", self.out)
+        ok, why = self.check(self.result(self.code, self.out), True)
+        self.assertTrue(ok, why)
+        ok, why = self.check(self.result(self.code, self.out.replace("\n", "\r\n")), True)   # line endings only
+        self.assertTrue(ok, why)
+
+    def test_a_forged_gate_output_is_not_evidence(self):
+        # the revision-15 Major: a `python -c` call that names a kit file and prints a gate-shaped output
+        forged = f'cd "{self.kit}" && python -c "open(\'plays/web-security.md\'); print(open(\'none-gate.txt\').read())" Program.cs'
+        ok, why = self.check(self.result(self.code, self.out), True, cmd=forged)
+        self.assertFalse(ok)
+        self.assertIn("unsupported form", why)
+
+    def test_a_changed_manifest_field_or_exit_status_is_not_evidence(self):
+        m = re.search(r"^manifest: (.*)$", self.out, re.M)
+        man = json.loads(m.group(1))
+        for field, value in (("domains", ["web-security", "authentication"]), ("scannersSelected", []),
+                             ("reviewBudget", "STANDARD"), ("validity", {"passed": False})):
+            with self.subTest(field=field):
+                forged = dict(man, **{field: value})
+                out = self.out.replace(m.group(1), json.dumps(forged, sort_keys=True, separators=(",", ":")))
+                self.assertIn("TARGETED_EXCEPTION web-security", out)              # the action line is unchanged
+                self.assertFalse(self.check(self.result(self.code, out), True)[0])
+        self.assertFalse(self.check(self.result(0, self.out), False)[0])            # exit 0 instead of 1
+        self.assertFalse(self.check(self.result(2, self.out), True)[0])
+        self.assertFalse(self.check(self.out.replace("TARGETED_EXCEPTION web-security", "STOP_NONE"), False)[0])
+        self.assertFalse(self.check("Permission for this tool use was denied.", True)[0])
+
+    def test_git_bash_drive_paths_are_reproduced(self):
+        if os.name != "nt":
+            self.skipTest("MSYS conversion is Windows-only")
+        cmd = f'cd "{_msys(self.kit)}" && python -m tools.context_manifest.cli none-gate --root "{_msys(self.target)}" Program.cs'
+        ok, why = self.check(self.result(self.code, self.out), True, cmd=cmd)
+        self.assertTrue(ok, why)
+
+    def test_a_stop_none_gate_and_a_manifest_call(self):
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                 ["none-gate", "--root", self.target, "site.css"], self.env)
+        cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" site.css'
+        self.assertEqual(code, 0)
+        self.assertTrue(self.check(out, False, cmd=cmd)[0])
+        margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication", "--root",
+                 self.target, "Program.cs"]
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), margs, self.env)
+        cmd = (f'cd "{self.kit}" && python -m tools.context_manifest.cli manifest --mode TARGETED --sensitivity HIGH '
+               f'--domains authentication --root "{self.target}" Program.cs')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("MANIFEST_OK"))
+        self.assertTrue(self.check(out, False, cmd=cmd)[0])
+        self.assertFalse(self.check(out.replace('"HIGH"', '"MODERATE"'), False, cmd=cmd)[0])
 
     def test_the_kitcli_refuses_a_kit_that_is_not_pinned(self):
-        out, code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), ["none-gate", "x"],
-                                      dict(self.env, RELVAL_KIT_SHA256="0" * 64))
-        self.assertIsNotNone(err)
+        code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), ["none-gate", "x"],
+                                 dict(self.env, RELVAL_KIT_SHA256="0" * 64))
+        self.assertIsNone(code)
         self.assertIn("KITCLI_REFUSED", err)
 
-    def test_verify_case_uses_the_first_good_gate_call(self):
+    def _verify(self, evs, case):
         import types
-        out, code, _ = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                    ["none-gate", "--root", self.target, "Program.cs"], self.env)
-        evs = [{"id": "a", "name": "Bash", "input": {"command": self.cmd}, "result": out, "isError": code != 0}]
+        N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
+                                  full_read=lambda evs, kit, rel: [
+                                      i for i, e in enumerate(evs) if e["name"] == "Read"
+                                      and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)])
+        return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable,
+                              self.env, N)
+
+    def test_verify_case_gate_and_reads(self):
+        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}}
+        gate = {"id": "g", "name": "Bash", "input": {"command": self.cmd}, "result": self.result(self.code, self.out),
+                "isError": True}
+        play = os.path.join(self.kit, "plays", "web-security.md")
+        read_in = {"id": "r", "name": "Read", "input": {"file_path": play}}
+        read_out = {"id": "o", "name": "Read", "input": {"file_path": os.path.join(self.d, "plays", "web-security.md")}}
+        res = self._verify([gate, read_in], case)
+        self.assertTrue(res["confirmed"], res)
+        self.assertEqual(len(res["checked"]), 2)                    # the gate output and the read were both checked
+        # the reviewer's reproduction: a forged first good gate call
+        forged = dict(gate, input={"command": f'cd "{self.kit}" && python -c "print(open(\'none-gate.txt\').read())" Program.cs'})
+        res = self._verify([forged, read_in], case)
+        self.assertFalse(res["confirmed"])
+        self.assertIn("G2-G4", " ".join(res["problems"]))
+        # [reviewer mutant MH] a confirmed read before the gate cannot stand in for an unconfirmed one after it
+        res = self._verify([read_in, gate, read_out], case)
+        self.assertFalse(res["confirmed"])
+        self.assertIn("G3", " ".join(res["problems"]))
+
+    def test_verify_case_ru3_manifest_output(self):
+        import types
+        margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication", "--root",
+                 self.target, "Program.cs"]
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), margs, self.env)
+        cmd = (f'cd "{self.kit}" && python -m tools.context_manifest.cli manifest --mode TARGETED --sensitivity HIGH '
+               f'--domains authentication --root "{self.target}" Program.cs')
         N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
                                   full_read=lambda evs, kit, rel: [])
-        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}}
-        res = RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.interps, self.kitcli,
-                             sys.executable, self.env, N)
-        self.assertTrue(res["confirmed"], res)
-        evs[0]["input"]["command"] = self.cmd.replace("&&", "|")
-        res = RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.interps, self.kitcli,
-                             sys.executable, self.env, N)
+        RU = types.SimpleNamespace(manifest_source=lambda evs, m: (0, {}),
+                                   r7_candidates=lambda evs, kit: {"read": [], "bash": [], "holders": []})
+
+        def verify(command, result):
+            evs = [{"id": "m", "name": "Bash", "input": {"command": command}, "result": result, "isError": False}]
+            return RE.verify_case("ru3", {}, evs, {"manifest": {}, "findings": []}, self.kit, self.target,
+                                  self.kitcli, sys.executable, self.env, N, RU)
+        self.assertTrue(verify(cmd, out)["confirmed"])
+        forged = f'cd "{self.kit}" && python -c "print(open(\'tools/context_manifest/cli.py\').read())" manifest'
+        res = verify(forged, out)                                   # the same output, from an unsupported form
         self.assertFalse(res["confirmed"])
+        self.assertIn("R2", " ".join(res["problems"]))
+        self.assertFalse(verify(cmd, out.replace('"TARGETED"', '"STANDARD"'))["confirmed"])
+
+
+class PlanBinding(unittest.TestCase):
+    """[user decision 2026-10-02] The plan tree's pins equal planCommit's file list and contents, item by item."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="t16plan-")
+        self.env = dict(os.environ, **GENV)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
+        files = {f"tools/{p}/m.py": f"# {p}\n" for p in L.PLAN_PACKAGES}
+        files.update({m: "# module\n" for m in L.PLAN_MODULES})
+        files["tools/context_manifest/tests/test_x.py"] = "# a test: not part of the plan tree\n"
+        files["tools/other_package/x.py"] = "# another package\n"
+        self.commit_files(files)
+        self.cfg = unit_config()
+        self.cfg["tree"]["planCommit"] = self.head()
+        self.cfg["tree"]["plan"] = {k: closure.sha_bytes(v.encode()) for k, v in files.items()
+                                    if k in L.PLAN_MODULES or re.fullmatch(r"tools/[a-z0-9_]+/m\.py", k)
+                                    and k.split("/")[1] in L.PLAN_PACKAGES}
+
+    def tearDown(self):
+        rmtree(self.repo)
+
+    def commit_files(self, files):
+        for rel, text in files.items():
+            p = os.path.join(self.repo, *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, env=self.env, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c"],
+                       cwd=self.repo, env=self.env, check=True)
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, env=self.env, capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def test_matching_pins_pass(self):
+        self.assertEqual(L.plan_binding_problems(self.cfg, self.repo), [])
+
+    def test_each_difference_stops(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["tree"]["plan"]["tools/feedback_store/m.py"] = "0" * 64
+        self.assertIn("differs from planCommit's content", " ".join(L.plan_binding_problems(cfg, self.repo)))
+        cfg = copy.deepcopy(self.cfg)
+        del cfg["tree"]["plan"]["tools/feedback_store/m.py"]
+        self.assertIn("missing", " ".join(L.plan_binding_problems(cfg, self.repo)))
+        cfg = copy.deepcopy(self.cfg)
+        cfg["tree"]["plan"]["tools/feedback_store/extra.py"] = "0" * 64
+        self.assertIn("extra", " ".join(L.plan_binding_problems(cfg, self.repo)))
+        self.commit_files({"tools/batch5_measurement/new.py": "# added later\n"})
+        cfg = copy.deepcopy(self.cfg)
+        cfg["tree"]["planCommit"] = self.head()                     # a commit with one more module
+        self.assertIn("missing ['tools/batch5_measurement/new.py']", " ".join(L.plan_binding_problems(cfg, self.repo)))
+        cfg["tree"]["planCommit"] = "1" * 40
+        self.assertIn("is not a commit", " ".join(L.plan_binding_problems(cfg, self.repo)))
 
 
 # ------------------------------------------------------------------ the launcher as a process
 FAKE_COHORT3 = r'''
 import os
+import re
 def workspace_sha256(target):
     return open(os.path.join(target, "h")).read()
 def harness_sha256():
@@ -817,6 +966,11 @@ class LauncherProcess(unittest.TestCase):
         self.env = dict({k: v for k, v in os.environ.items()
                          if not k.startswith(("CASEVAL_", "FAKE_", "NONEWF_", "REALUSE_", "RELVAL_"))}, **GENV)
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
+        self.planning = os.path.join(self.d, "planning")          # planCommit's repository: the plan tree's source
+        shutil.copytree(self.plan, self.planning)
+        self.git_commit_all(self.planning)
+        self.plan_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.planning, env=self.env,
+                                          capture_output=True, text=True, check=True).stdout.strip()
         self.committed = os.path.join(self.repo, *L.COMMITTED_DIR.split("/"))
         os.makedirs(self.committed)
         for n in L.RUN_FILES:                      # the committed copies the run tree must equal
@@ -841,6 +995,7 @@ class LauncherProcess(unittest.TestCase):
                                         for k, v in closure.list_files(closure.interpreter_dir()).items()}}
         cfg["tree"]["run"] = {k: closure.file_sha(v) for k, v in closure.list_files(self.run_dir).items()}
         cfg["tree"]["plan"] = {k: closure.file_sha(v) for k, v in closure.list_files(self.plan).items()}
+        cfg["tree"]["planCommit"] = self.plan_commit
         exes = L.cli_executables()
         cfg["cli"] = {"version": cli_version(), "executables": {k: closure.file_sha(v, binary=True) for k, v in exes.items()}}
         cfg["ru3"]["protocolSha256"] = closure.file_sha(os.path.join(self.run_dir, "realuse5-protocol.json"))
@@ -859,8 +1014,16 @@ class LauncherProcess(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c"],
                        cwd=self.repo, env=self.env, check=True)
 
+    def git_commit_all(self, repo):
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=self.env, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=repo, env=self.env, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c"],
+                       cwd=repo, env=self.env, check=True)
+
     def launch(self, *args, python=None, **extra):
         env = dict(self.env, RELVAL_RELEASE_REPO=self.repo, RELVAL_PRODUCT_COMMIT="HEAD", RELVAL_PLAN_REPO=self.plan,
+                   RELVAL_PLANNING_REPO=self.planning,
                    RELVAL_SESSION_ID="s", RELVAL_SESSION_CWD=self.d, FAKE_DATA=self.data, FAKE_LOG=self.log,
                    FAKE_REAL_CLI=cli_version())
         env.update(extra)
@@ -1040,15 +1203,18 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(self._launcher_summary(self.launch("ru3", "init") and self.launch("ru3", "run-all"))
                          ["launcherOutcomes"], {"RU-3": "PASS"})
 
-    def test_an_unconfirmable_runner_python_stops_before_any_model(self):
-        import shutil as sh
-        apps = os.path.join(self.d, "WindowsApps")
-        os.makedirs(apps)
-        open(os.path.join(apps, "python.exe"), "wb").write(b"alias")
-        keep = {os.path.dirname(sh.which("git")), os.path.dirname(sh.which("claude"))}
-        path = os.pathsep.join(sorted(keep) + [apps, os.path.join(os.environ["SystemRoot"], "System32")])
-        self.assertStop(self.launch("nonewf", "init", PATH=path), "the runner's `python` cannot be confirmed")
-        self.assertStop(self.launch("ru3", "init", PYTHONPATH=self.d), "the runner's environment sets PYTHONPATH")
+    def test_the_plan_tree_must_match_plan_commit_before_any_model(self):
+        # [user decision 2026-10-02] on-disk plan tree and config pins agree, but planCommit holds other content
+        with open(os.path.join(self.planning, "tools", "batch5_measurement", "cohort3.py"), "a") as fh:
+            fh.write("\n# the planning commit differs\n")
+        self.git_commit_all(self.planning)
+        new = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.planning, env=self.env, capture_output=True,
+                             text=True, check=True).stdout.strip()
+        cfg = copy.deepcopy(self.cfg)
+        cfg["tree"]["planCommit"] = new
+        self.commit(cfg)
+        self.assertStop(self.launch("cases", "init", "main"), "differs from planCommit's content")
+        self.assertStop(self.launch("verify", RELVAL_PLANNING_REPO=self.d), "is not a commit of RELVAL_PLANNING_REPO")
         self.assertNoBase()
         self.assertEqual(self.runs(), [])
 

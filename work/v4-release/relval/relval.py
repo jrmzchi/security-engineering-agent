@@ -1,21 +1,27 @@
-"""V4 final validation launcher (revision 15). It runs the pinned adapters caseval.py, caseresult.py, nonewf.py and
-realuse5.py UNCHANGED. Rules: work/v4-release/final-validation-protocol-r15.md.
+"""V4 final validation launcher (revision 16). It runs the pinned adapters caseval.py, caseresult.py, nonewf.py and
+realuse5.py UNCHANGED. Rules: work/v4-release/final-validation-protocol-r16.md.
 
-**Closure of the harness (new in revision 15; closes revision 14's remaining Major).** All non-standard-library
-Python code that the harness runs lies in hashed trees, checked by every command before any model starts (see
-closure.py). The trees are:
+**Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
+non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
+model starts (see closure.py). The trees are:
 - the pinned, isolated embedded interpreter;
-- the run tree `<R>/run`: these adapters, closure.py and two local-only RU-3 files. Its committed files must equal
-  the copies in the commit that holds the run config;
-- the channel-library tree `<R>/plan`, materialised from a pinned planning commit;
+- the run tree `<R>/run`: these adapters, closure.py, kitcli.py, runner_evidence.py and two local-only RU-3 files.
+  Its committed files must equal the copies in the commit that holds the run config;
+- the channel-library tree `<R>/plan`. [Revision 16] It must equal, file by file, the expected list and contents taken
+  from `planCommit` in RELVAL_PLANNING_REPO;
 - each base's exported kit, the only source of product code. relman.py imports from it, never from a working tree.
 
 The launcher process then checks that every module it loaded came from those trees. An audit hook allows only git,
 tar, the pinned CLI, and this interpreter running a run-tree script to start.
 
-**Runner commands are behaviour under test** (user decision, 2026-10-01). Where a runner's own command decides PASS
-or FAIL, runner_evidence.py checks the command, the kit, the actual Python and the output against the transcript, and
-the launcher's outcome is PASS only if every decisive command is confirmed and no hook is recorded.
+**Runner commands are behaviour under test** (user decisions, 2026-10-01 and 2026-10-02).
+- A decisive gate or manifest output (NONE G2-G4, RU-3 R2) counts only when two things hold:
+  - it came from the one supported call form;
+  - the trusted kitcli.py, re-run on the pinned kit with the same arguments and inputs, gives exactly the same
+    complete output and exit status.
+- A decisive delivery of a pinned file must come from inside the pinned kit.
+- The interpreter's identity is not a criterion, and it is never inferred from the environment.
+- The launcher's outcome is PASS only if every decisive call is confirmed and no hook is recorded.
 
 **Everything that defines a run comes from the committed run config** `work/v4-release/final-run-config.json`, read
 with `git show <commit>:<path>` (RELVAL_PRODUCT_COMMIT, resolved once to a full sha and passed on to the adapters).
@@ -37,7 +43,9 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r15.json`.
+  `state-r16.json`.
+- The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
+  the gate.
 - Every later command repeats every check, plus the kit and input pins.
 
 Usage, with the pinned embedded interpreter:
@@ -60,7 +68,7 @@ import closure  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/1"
+CONFIG_VERSION = "v4-final-run-config/2"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
@@ -74,9 +82,11 @@ PLAN_MODULES = ("tools/secret_heuristic.py",)        # top-level modules the pac
 FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERSION", "CASEVAL_ONLY", "CASEVAL_CANARY",
                  "CASEVAL_INPUT_PINS", "CASEVAL_INPUT_PINS_SHA256", "RELVAL_KIT_SHA256", "NONEWF_BASE",
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
-LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_SESSION_ID", "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r15.json"
-PINS_BASES = {"cases": "pins15", "nonewf": "pins15n", "ru3": "pins15r"}
+LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
+            "RELVAL_SESSION_CWD")
+STATE_FILE = "state-r16.json"
+LAUNCHER_SUMMARY = "launcher-summary.json"
+PINS_BASES = {"cases": "pins16", "nonewf": "pins16n", "ru3": "pins16r"}
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -227,6 +237,33 @@ def committed_run_problems(cfg, repo, commit):
             out.append(f"{name} is not committed at the product commit")
         elif closure.sha_bytes(raw) != cfg["tree"]["run"][name]:
             out.append(f"run-tree pin of {name} differs from the product commit's copy")
+    return out
+
+
+def plan_binding_problems(cfg, planning_repo):
+    """[Revision 16, user decision 2026-10-02] The plan tree is bound to `planCommit` mechanically. The expected file
+    list (the top-level modules of the channel packages, and PLAN_MODULES) and every file's content are taken from
+    that commit in the planning repository. They must equal the config's plan pins item by item; the on-disk plan
+    tree is compared with the same pins by static_problems. Anything else stops before any model starts."""
+    commit = cfg["tree"]["planCommit"]
+    rc, full = _git(planning_repo, "rev-parse", "--verify", f"{commit}^{{commit}}")
+    if rc != 0 or full.decode("ascii", "replace").strip() != commit:
+        return [f"planCommit {commit[:12]} is not a commit of RELVAL_PLANNING_REPO"]
+    rc, raw = _git(planning_repo, "ls-tree", "-r", "--name-only", commit, "--",
+                   *[f"tools/{p}/" for p in PLAN_PACKAGES], *PLAN_MODULES)
+    if rc != 0:
+        return ["the plan file list cannot be read from planCommit"]
+    pattern = re.compile(r"tools/(%s)/[^/]+\.py" % "|".join(PLAN_PACKAGES))
+    expected = sorted(n for n in raw.decode("utf-8").splitlines() if n in PLAN_MODULES or pattern.fullmatch(n))
+    pinned = sorted(cfg["tree"]["plan"])
+    out = []
+    if expected != pinned:
+        missing, extra = sorted(set(expected) - set(pinned)), sorted(set(pinned) - set(expected))
+        out.append(f"plan pins differ from planCommit's file list (missing {missing[:3]}, extra {extra[:3]})")
+    for path in sorted(set(expected) & set(pinned)):
+        rc, blob = _git(planning_repo, "show", f"{commit}:{path}")
+        if rc != 0 or closure.sha_bytes(blob) != cfg["tree"]["plan"][path]:
+            out.append(f"plan pin of {path} differs from planCommit's content")
     return out
 
 
@@ -415,7 +452,8 @@ def main(argv):
         probs = config_problems(cfg)
     if probs:
         raise SystemExit(f"STOP: run config: {probs}")
-    probs = static_problems(cfg, os.environ) + committed_run_problems(cfg, repo, commit)
+    probs = static_problems(cfg, os.environ) + committed_run_problems(cfg, repo, commit) \
+        + plan_binding_problems(cfg, os.environ["RELVAL_PLANNING_REPO"])
     if probs:
         raise SystemExit(f"STOP: closure: {probs[:8]}")
     workflow = cmd if suite == "pins" else suite
@@ -478,27 +516,12 @@ def run_workflow_suite(suite, cmd, cfg, cfg_sha, commit, N, RU, extra):
         if probs:
             stop(state, f"binding: {probs[:5]}")
 
-    def runner_environment(state=None):
-        """[user decision 2026-10-01] The runner's interpreter is resolved from its PATH, never run. It must be
-        confirmable before any model starts, and must not change between init and the run."""
-        probs = [f"the runner's environment sets {n}" for n in RE.environment_problems(os.environ)]
-        interps = RE.resolve_runner_interpreters(os.environ)
-        if not interps["python"]["confirmable"]:
-            probs.append(f"the runner's `python` cannot be confirmed: {interps['python']['why']}")
-        if state is not None and state.get("runnerInterpreters") != interps:
-            probs.append("the runner's interpreters differ from the ones recorded at init")
-        return interps, probs
-
     impl = RU if RU is not None else N
     if cmd in ("init", "pins"):
-        interps, probs = runner_environment()
-        if probs and cmd == "init":
-            raise SystemExit(f"STOP: {probs}")
         new_base(N.BASE)
         impl.cmd_init()
         state = N._load(N.STATE)
         state["launcher"] = {"configSha256": cfg_sha, "suite": suite, "role": None, "productCommit": commit}
-        state["runnerInterpreters"] = interps
         if cmd == "pins":
             state["stopped"] = "pin-generation base: never run"
             N._save(N.STATE, state)
@@ -518,21 +541,18 @@ def run_workflow_suite(suite, cmd, cfg, cfg_sha, commit, N, RU, extra):
     state = N._load(N.STATE)
     if cmd == "summary":                       # [B3 review #4] a stopped base still reports its records
         impl.summary()
-        print(json.dumps(launcher_summary(state)))
+        print(json.dumps(write_launcher_summary(N.BASE, launcher_summary(state))))
         return
     if state.get("stopped"):
         raise SystemExit(f"STOP: this run already stopped ({state['stopped']}); it is not resumed")
     verify(state)
-    _, probs = runner_environment(state)
-    if probs:
-        stop(state, f"runner environment: {probs[:3]}")
     try:
         impl.cmd_run_all()
     finally:
         state = N._load(N.STATE)
         workflow_evidence(suite, state, N, RU)
         N._save(N.STATE, state)
-        print(json.dumps(launcher_summary(state)))
+        print(json.dumps(write_launcher_summary(N.BASE, launcher_summary(state))))
 
 
 def _latest_valid_attempt(N, cid, slot):
@@ -567,7 +587,7 @@ def workflow_evidence(suite, state, N, RU):
             try:
                 evs = N.events(tpath, rec["sessionId"])
                 res = RE.verify_case(suite, slot["case"], evs, rec.get("answer"), state["kit"]["path"],
-                                     slot["target"], state["runnerInterpreters"], kitcli, sys.executable, env, N, RU)
+                                     slot["target"], kitcli, sys.executable, env, N, RU)
                 hooks = RE.hook_records(tpath)
                 review_t = os.path.join(rd, "r5-review-transcript.jsonl")      # RU-3's reviewer session
                 if suite == "ru3":
@@ -580,6 +600,13 @@ def workflow_evidence(suite, state, N, RU):
             res["hookRecords"] = hooks
             ev[cid] = res
         outcomes[cid] = "PASS" if ev[cid]["confirmed"] else "NOT_PASS_EVIDENCE_UNCONFIRMED"
+
+
+def write_launcher_summary(base, summary):
+    """The launcher's gate, written beside the adapter's own summary.json (which is not the gate)."""
+    with open(os.path.join(base, LAUNCHER_SUMMARY), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+    return summary
 
 
 def launcher_summary(state):
@@ -679,7 +706,7 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
     if cmd == "summary":
         C.summary()
         st = C._load(C.STATE)
-        print(json.dumps(launcher_summary(dict(st, cases={i["caseId"]: 1 for i in st["plan"]}))))
+        print(json.dumps(write_launcher_summary(C.BASE, launcher_summary(dict(st, cases={i["caseId"]: 1 for i in st["plan"]})))))
         return
     state = loaded()
     verify(state)
@@ -719,7 +746,7 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
                           else "NOT_PASS_EVIDENCE_UNCONFIRMED")
             for i in state["plan"] for o in [(state["cases"].get(i["case"]) or {}).get("outcome")] if o is not None}
         C._save(C.STATE, state)
-        print(json.dumps(launcher_summary(dict(state, cases={i["caseId"]: 1 for i in state["plan"]}))))
+        print(json.dumps(write_launcher_summary(C.BASE, launcher_summary(dict(state, cases={i["caseId"]: 1 for i in state["plan"]})))))
 
 
 if __name__ == "__main__":

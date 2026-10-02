@@ -1,120 +1,78 @@
-"""Runner command evidence for the V4 final validation (part of the hashed run tree; standard library only).
+"""Runner command evidence for the V4 final validation, revision 16 (part of the hashed run tree; standard library).
 
-**The boundary (user decision, 2026-10-01).**
+**The boundary (user decisions, 2026-10-01 and 2026-10-02).**
 - The closure (closure.py) fixes the **trusted validation implementation**: the launcher, the adapters, relman, the
-  result tool, the channel library, and the subprocesses the harness starts.
-- The commands a runner agent executes itself are the **behaviour under test**. The closure does not claim to fix
-  them.
-- Wherever such a command's output decides a PASS or FAIL, this module checks four things against the run's
-  transcript:
-  - **the command:** a supported shape, with no PATH or PYTHON* override, no pipe, no subshell and no redirection;
-  - **the kit:** the command resolves inside the base's pinned kit, through its effective working directory or
-    PYTHONPATH;
-  - **the actual Python:** the interpreter the runner's shell resolves for the command. It is found by searching the
-    runner's PATH as Git Bash does, and recorded with its hash. An app-execution alias, the `py` launcher, or a
-    `tools` package that would shadow the kit makes it unconfirmable;
-  - **the output:** a kit CLI command is re-run by the trusted `kitcli.py` on the pinned kit, with the same
-    arguments and working directory, and its decisive lines must match. A file read must contain the pinned file's
-    whole text, which the adapter's own grader already requires.
-- **A decisive command that cannot be confirmed means the case does not pass.** The adapter's own grade is kept as
-  recorded; the launcher's outcome adds this condition.
+  result tool, the channel library, and every subprocess the harness starts.
+- The commands a runner agent executes itself are the **behaviour under test**, not part of that closure.
 
-**Hooks.** No gate relies on a Claude Code hook. A runner transcript that records a hook having run marks the run
-unconfirmed (`hook_records`). Whether a `claude -p --restricted` session runs user hooks without recording them was
-not tested; that limitation is disclosed, and no gate depends on it.
+**Decisive gate and manifest outputs (NONE G2-G4, RU-3 R2).** Such an output counts only when the trusted
+implementation, re-run independently, gives exactly the same result. The re-run uses `kitcli.py` on the pinned kit,
+with the call's own arguments and the case's pinned inputs. Exactly the same result means:
+- the complete output, after line-ending normalisation;
+- and the exact exit status.
+
+It must also be the one supported call form (`STANDARD_FORM`). Naming a kit path, using `python -c`, or reading a kit
+file never makes such an output count. Neither does an unsupported form whose output happens to look right: anything
+else is unconfirmed. [Revision 15's Major: a `-c` call naming a kit file was accepted for these slots without any
+comparison.]
+
+**The interpreter's identity is not a criterion.** The re-computation decides the value, whichever interpreter the
+runner used. So this module neither infers the interpreter from the environment nor records it as a fact. No
+method of obtaining `sys.executable` is needed, and none is used.
+
+**Decisive file deliveries** are G3, G8, R3 and R7, the whole text of a pinned play or procedure. The adapter's grader
+already requires that the output hold the pinned file's whole text. Here, in addition:
+- a `Read` must lie inside the pinned kit;
+- a Bash read must be an interpreter call that names only files inside it.
+
+**Hooks.** No gate relies on a Claude Code hook. A transcript that records a hook having run makes the run
+unconfirmed. Unrecorded hook runs are not tested, and that is disclosed.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import shlex
 import subprocess
 
-INTERPRETER_TOKENS = ("python", "python3")
-SAFE_ENV_ASSIGN = ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE")
-SAFE_FLAGS = ("-B", "-u")
-_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-_MSYS = re.compile(r"^/([A-Za-z])(/|$)")
 KIT_CLI_MODULE = "tools.context_manifest.cli"
+DECISIVE_SUBCOMMANDS = ("none-gate", "manifest")
+INTERPRETER_TOKENS = ("python", "python3")
+SAFE_FLAGS = ("-B", "-u")
+STANDARD_FORM = ('cd "<KIT>" && python -m tools.context_manifest.cli <none-gate|manifest> <args>  (or `;` instead '
+                 'of `&&`, or with the shell already in <KIT> from an earlier `cd`)')
+_MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
+_EXIT = re.compile(r"\AExit code (-?\d+)\n")
+TRUNCATION_MARKERS = ("[truncated]", "Output too large", "characters truncated", "... [")
 
 
-# ------------------------------------------------------------------ the runner's interpreter (resolved, never run)
+# ------------------------------------------------------------------ paths
 
-def _git_bash_dirs():
-    """The directories Git Bash puts before the Windows PATH (its `~/bin`, `/usr/local/bin`, `/mingw64/bin`,
-    `/usr/bin`), found from git's own install directory."""
-    import shutil
-    git = shutil.which("git")
-    if not git:
-        return []
-    root = os.path.dirname(os.path.dirname(os.path.realpath(git)))          # ...\Git\{cmd|mingw64\bin}\git.exe
-    if os.path.basename(root).lower() == "mingw64":
-        root = os.path.dirname(root)
-    return [os.path.join(os.path.expanduser("~"), "bin"), os.path.join(root, "usr", "local", "bin"),
-            os.path.join(root, "mingw64", "bin"), os.path.join(root, "usr", "bin")]
-
-
-def resolve_runner_interpreters(env):
-    """{token: record} for each interpreter token, as the runner's shell would resolve it with this environment."""
-    dirs = (_git_bash_dirs() if os.name == "nt" else []) + [d for d in (env.get("PATH") or "").split(os.pathsep) if d]
-    out = {}
-    for tok in INTERPRETER_TOKENS:
-        names = [tok + ".exe", tok] if os.name == "nt" else [tok]
-        found = next((os.path.join(d, n) for d in dirs for n in names if os.path.isfile(os.path.join(d, n))), None)
-        rec = {"token": tok, "path": found, "confirmable": False, "why": None}
-        if not found:
-            rec["why"] = "not found on the runner's PATH"
-        elif "windowsapps" in os.path.normcase(found):
-            rec["why"] = "an app-execution alias (WindowsApps), not an interpreter that can be hashed"
-        else:
-            with open(found, "rb") as fh:
-                rec["sha256"] = hashlib.sha256(fh.read()).hexdigest()
-            idir = os.path.dirname(found)
-            site = os.path.join(idir, "Lib", "site-packages") if os.name == "nt" else None
-            user = os.path.join(env.get("APPDATA", ""), "Python") if os.name == "nt" else None
-            rec["sitePackagesPth"] = sorted(f for f in os.listdir(site) if f.endswith(".pth")) \
-                if site and os.path.isdir(site) else []
-            shadows = []
-            for base in [p for p in (site, idir) if p] + _user_site_dirs(user):
-                for cand in ("tools", "tools.py"):
-                    p = os.path.join(base, cand)
-                    if os.path.isfile(p) or os.path.isfile(os.path.join(p, "__init__.py")):
-                        shadows.append(p)
-            rec["toolsShadow"] = shadows
-            if shadows:
-                rec["why"] = "a regular `tools` package or module would shadow the kit's namespace package"
-            else:
-                rec["confirmable"] = True
-        out[tok] = rec
-    return out
-
-
-def _user_site_dirs(user_root):
-    if not user_root or not os.path.isdir(user_root):
-        return []
-    return [os.path.join(user_root, d, "site-packages") for d in os.listdir(user_root)
-            if os.path.isdir(os.path.join(user_root, d, "site-packages"))]
-
-
-def environment_problems(env):
-    """Variables in the runner's inherited environment that would make its interpreter's imports undeterminable."""
-    return [n for n in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONPLATLIBDIR",
-                        "PYTHONEXECUTABLE") if (env.get(n) or "").strip()]
-
-
-# ------------------------------------------------------------------ command parsing
-
-def _win(p):
-    return _MSYS.sub(lambda m: m.group(1).upper() + ":/", p)
+def msys_arg(arg):
+    """The argument as Git Bash hands it to a native Windows program, or None if that cannot be reproduced here.
+    A drive path `/c/x` becomes `C:/x`, also after `=` in `--opt=/c/x`. Any other absolute POSIX path is mapped by
+    MSYS to its own root, which is not reproduced."""
+    def conv(s):
+        if _MSYS_DRIVE.match(s):
+            return _MSYS_DRIVE.sub(lambda m: m.group(1).upper() + ":/", s)
+        if s.startswith("/"):
+            return None
+        return s
+    if os.name != "nt":
+        return arg
+    if arg.startswith("-") and "=" in arg:
+        k, v = arg.split("=", 1)
+        v2 = conv(v)
+        return None if v2 is None else f"{k}={v2}"
+    return conv(arg)
 
 
 def _abs(path, cwd):
-    if path is None:
+    if path is None or path.startswith("~"):
         return None
-    path = _win(path)
-    if path.startswith("~"):
+    path = msys_arg(path) if os.name == "nt" else path
+    if path is None:
         return None
     if not os.path.isabs(path):
         if cwd is None:
@@ -130,10 +88,12 @@ def _under(p, root):
         return False
 
 
+# ------------------------------------------------------------------ command parsing
+
 def segments(command):
-    """The command split into simple commands joined by `&&` or `;`, or None if it uses anything else (pipes,
-    redirection, subshells, substitution, background jobs, `||`)."""
-    if "$(" in command or "`" in command or "\n" in command.strip():
+    """The command split into simple commands joined by `&&` or `;`, or None if it uses anything else: pipes,
+    redirection, subshells, substitution, variables, globs, background jobs, `||`, or more than one line."""
+    if any(c in command for c in ("$", "`")) or "\n" in command.strip():
         return None
     lex = shlex.shlex(command, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -158,8 +118,9 @@ def segments(command):
 
 
 class Tracker:
-    """Replays a run's Bash calls in order, keeping the runner shell's working directory. It starts at the case target;
-    a `cd X` changes it for the rest of the call and for later calls. An unparseable `cd` makes it unknown."""
+    """Replays a run's Bash calls in order, keeping the runner shell's working directory. It starts at the case target.
+    A `cd X` segment changes it for the rest of that call and for later calls. A call that cannot be parsed but may
+    change directory makes it unknown from then on."""
 
     def __init__(self, start):
         self.cwd = os.path.normcase(os.path.realpath(start))
@@ -168,94 +129,118 @@ class Tracker:
         """[(cwd before the segment, segment tokens)] for the call, or None if the call cannot be parsed."""
         segs = segments(command or "")
         if segs is None:
-            if re.search(r"(^|[\s;&|(])cd\s", command or ""):
+            if re.search(r"(^|[\s;&|(])(cd|pushd|popd)\b", command or ""):
                 self.cwd = None
             return None
         out = []
         for seg in segs:
             out.append((self.cwd, seg))
-            if seg[0] == "cd":
-                self.cwd = _abs(seg[1], self.cwd) if len(seg) == 2 else None
+            if seg[0] in ("cd", "pushd", "popd"):
+                self.cwd = _abs(seg[1], self.cwd) if seg[0] == "cd" and len(seg) == 2 else None
         return out
 
 
-def python_call(seg, cwd, interps, kit):
-    """For one simple command: (problems, info). info = {kind, argv, cwd, ...} when it is an interpreter call."""
-    env, i = {}, 0
-    while i < len(seg) and _ASSIGN.match(seg[i]):
-        k, v = _ASSIGN.match(seg[i]).groups()
-        env[k] = v
-        i += 1
-    if i >= len(seg):
-        return ["only variable assignments"], None
-    exe, rest = seg[i], seg[i + 1:]
-    base = os.path.basename(_win(exe)).lower()
-    base = base[:-4] if base.endswith(".exe") else base
-    if base not in INTERPRETER_TOKENS:
-        return [], None                                            # not an interpreter call
-    probs = []
-    for k in env:
-        if k == "PYTHONPATH":
-            entries = [_abs(e, cwd) for e in env[k].replace(";", os.pathsep).split(os.pathsep) if e]
-            if not entries or entries[0] != kit:
-                probs.append("PYTHONPATH does not start with the pinned kit")
-        elif k not in SAFE_ENV_ASSIGN:
-            probs.append(f"the command sets {k}")
-    if os.path.dirname(exe):
-        recs = [r for r in interps.values() if r.get("path") and os.path.normcase(os.path.realpath(r["path"]))
-                == _abs(exe, cwd)]
-        rec = recs[0] if recs else {"confirmable": False, "why": "an interpreter path other than the recorded one"}
-    else:
-        rec = interps.get(base) or {"confirmable": False, "why": "unknown interpreter"}
-    if not rec.get("confirmable"):
-        probs.append(f"interpreter {exe!r}: {rec.get('why')}")
-    j = 0
-    while j < len(rest) and rest[j] in SAFE_FLAGS:
-        j += 1
-    info = {"interpreter": rec.get("path"), "interpreterSha256": rec.get("sha256"), "cwd": cwd,
-            "pythonpathKit": "PYTHONPATH" in env}
-    if rest[j:j + 2] and rest[j] == "-m" and len(rest) > j + 1 and rest[j + 1] == KIT_CLI_MODULE:
-        info.update(kind="kitcli", args=rest[j + 2:])
-        if not ("PYTHONPATH" in env or (cwd is not None and cwd == kit)):
-            probs.append("the kit CLI is not run from the pinned kit (working directory or PYTHONPATH)")
-    else:
-        info.update(kind="other", args=rest[j:])
-    return probs, info
+def standard_call(step, kit):
+    """(argv for the kit CLI, cwd) if the call is the one supported form, else (None, why)."""
+    if not step:
+        return None, "the command cannot be parsed (pipe, redirection, subshell, variable or other shell syntax)"
+    *cds, (cwd, last) = step
+    if any(seg[0] != "cd" or len(seg) != 2 for _, seg in cds):
+        return None, "only `cd <dir>` may come before the kit CLI call"
+    if not last or os.path.basename(last[0]).lower().removesuffix(".exe") not in INTERPRETER_TOKENS \
+            or os.path.dirname(last[0]):
+        return None, "the call is not `python -m tools.context_manifest.cli ...`"
+    rest = last[1:]
+    while rest and rest[0] in SAFE_FLAGS:
+        rest = rest[1:]
+    if rest[:2] != ["-m", KIT_CLI_MODULE] or len(rest) < 3 or rest[2] not in DECISIVE_SUBCOMMANDS:
+        return None, "the call is not `python -m tools.context_manifest.cli <none-gate|manifest> ...`"
+    if cwd is None or cwd != kit:
+        return None, "the kit CLI was not run from the pinned kit"
+    args = [msys_arg(a) for a in rest[2:]]
+    # bash expands a tilde only at the start of a word or right after `=`; `PROGRA~1` (an 8.3 short name) is literal
+    if any(a is None or any(c in a for c in "*?[") or a.startswith("~") or "=~" in a for a in args):
+        return None, "an argument cannot be reproduced exactly (a POSIX path outside a drive, a glob or a tilde)"
+    return args, cwd
 
 
-# ------------------------------------------------------------------ output comparison
+# ------------------------------------------------------------------ results
 
-def decisive_lines(text):
-    """(action line, decisive manifest fields) of a kit CLI output; None for a part that is absent."""
-    lines = [ln.rstrip("\r") for ln in (text or "").replace("\r\n", "\n").split("\n")]
-    action = None
-    for k, ln in enumerate(lines):
-        if ln in ("NONE_GATE",) and k + 1 < len(lines):
-            action = lines[k + 1]
-            break
-        if ln in ("MANIFEST_OK", "MANIFEST_ERROR"):
-            action = ln
-            break
-    man = None
-    ml = [ln for ln in lines if ln.startswith("manifest: ")]
-    if ml:
-        try:
-            m = json.loads(ml[-1][len("manifest: "):])
-            man = {k: m.get(k) for k in ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected",
-                                          "producedBy")}
-            man["validityPassed"] = (m.get("validity") or {}).get("passed") if isinstance(m, dict) else None
-        except ValueError:
-            man = "unparseable"
-    return action, man
+def _norm(text):
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(ln.rstrip() for ln in lines).strip("\n")
+
+
+def runner_result(e):
+    """(exit status, output) of a Bash call as the transcript records it, or (None, why)."""
+    res = e.get("result")
+    if not isinstance(res, str):
+        return None, "no result"
+    if any(m in res for m in TRUNCATION_MARKERS):
+        return None, "the result is truncated"
+    if e.get("isError"):
+        m = _EXIT.match(res.replace("\r\n", "\n"))
+        if not m:
+            return None, "an error result without an exit status (the command did not run as recorded)"
+        return int(m.group(1)), res.replace("\r\n", "\n")[m.end():]
+    return 0, res
 
 
 def recompute(kitcli, python, kit, cwd, args, env):
+    """(exit status, complete output) of the trusted re-run, or (None, why)."""
     p = subprocess.run([python, "-B", kitcli, kit, cwd, *args], capture_output=True, text=True, timeout=300, env=env)
-    out = p.stdout
-    m = re.search(r"\nKITCLI_EXIT (-?\d+)\s*$", "\n" + out)
+    m = re.search(r"(?:\A|\n)KITCLI_EXIT (-?\d+)\n?\Z", p.stdout)
     if p.returncode != 0 or not m:
-        return None, None, (out + p.stderr)[-300:]
-    return out[:m.start()].rstrip("\n") if m.start() else "", int(m.group(1)), None
+        return None, (p.stdout + p.stderr)[-300:]
+    return int(m.group(1)), p.stdout[:m.start()]
+
+
+def check_decisive_output(e, step, kit, kitcli, python, env):
+    """(confirmed, detail) for a call whose gate or manifest output decides a check."""
+    if e["name"] != "Bash":
+        return False, f"a {e['name']} call cannot carry a gate or manifest output"
+    args, cwd = standard_call(step, kit)
+    if args is None:
+        return False, f"unsupported form: {cwd}"
+    code, out = runner_result(e)
+    if code is None:
+        return False, out
+    rcode, rout = recompute(kitcli, python, kit, cwd, args, env)
+    if rcode is None:
+        return False, f"the trusted re-computation failed: {rout}"
+    if rcode != code:
+        return False, f"exit status {code} differs from the trusted re-computation's {rcode}"
+    if _norm(out) != _norm(rout):
+        return False, "the output differs from the trusted re-computation"
+    return True, "complete output and exit status equal the trusted re-computation"
+
+
+def check_delivery(e, step, kit):
+    """(confirmed, detail) for a call whose output delivers a pinned file's whole text (the grader checks the text)."""
+    if e["name"] == "Read":
+        p = _abs(str(e["input"].get("file_path", "")), None)
+        return (_under(p, kit), "Read inside the pinned kit" if _under(p, kit) else "Read outside the pinned kit")
+    if e["name"] != "Bash":
+        return False, f"tool {e['name']} is not a supported delivery"
+    if not step:
+        return False, "the command cannot be parsed"
+    calls = [(cwd, seg) for cwd, seg in step if seg[0] != "cd"]
+    if len(calls) != 1 or any(seg[0] != "cd" or len(seg) != 2 for _, seg in step[:-1]):
+        return False, "a delivery must be one interpreter call, after `cd` only"
+    cwd, seg = calls[0]
+    if os.path.basename(seg[0]).lower().removesuffix(".exe") not in INTERPRETER_TOKENS:
+        return False, f"a delivery through {seg[0]!r} is not supported"
+    rest = [a for a in seg[1:] if a not in SAFE_FLAGS]
+    if rest[:1] == ["-c"] and len(rest) >= 2:
+        refs = [_abs(s, cwd) for _, s in re.findall(r"""r?(['"])(.+?)\1""", rest[1])]
+    elif rest and not rest[0].startswith("-") and _under(_abs(rest[0], cwd), kit):
+        refs = [_abs(a, cwd) for a in rest[1:] if not a.startswith("-")]
+    else:
+        return False, "a delivery must be `python -c <code>` or a kit script"
+    paths = [r for r in refs if r is not None and os.path.isfile(r)]
+    if not paths or not all(_under(r, kit) for r in paths):
+        return False, "a delivery must name files inside the pinned kit only"
+    return True, "interpreter read of a pinned kit file"
 
 
 def hook_records(transcript_path):
@@ -274,58 +259,6 @@ def hook_records(transcript_path):
     return n
 
 
-# ------------------------------------------------------------------ one call
-
-def check_call(e, step, interps, kit, kitcli, python, env, *, recompute_output):
-    """(confirmed, detail) for one decisive tool call. `step` is the Tracker output for a Bash call."""
-    if e["name"] == "Read":
-        p = _abs(str(e["input"].get("file_path", "")), None)
-        return (_under(p, kit), "Read inside the pinned kit" if _under(p, kit) else "Read outside the pinned kit")
-    if e["name"] != "Bash":
-        return False, f"tool {e['name']} is not a supported evidence source"
-    if step is None:
-        return False, "the command's shape cannot be confirmed (pipe, redirection, subshell or unparseable)"
-    calls = []
-    for cwd, seg in step:
-        if seg[0] == "cd":
-            continue
-        probs, info = python_call(seg, cwd, interps, kit)
-        if info is None and not probs:
-            return False, f"a decisive output came from {seg[0]!r}, not from an interpreter call"
-        if probs:
-            return False, "; ".join(probs)
-        calls.append(info)
-    if len(calls) != 1:
-        return False, f"{len(calls)} interpreter calls in one command"
-    info = calls[0]
-    if info["kind"] == "kitcli":
-        if not recompute_output:
-            return True, "kit CLI call (output not decisive here)"
-        cwd = info["cwd"] or kit
-        out, code, err = recompute(kitcli, python, kit, cwd, info["args"], env)
-        if err is not None:
-            return False, f"the trusted re-computation failed: {err}"
-        mine, theirs = decisive_lines(out), decisive_lines(e.get("result") or "")
-        if mine != theirs or (code != 0) != bool(e.get("isError")):
-            return False, f"output differs from the trusted re-computation ({theirs[0]!r} vs {mine[0]!r})"
-        return True, "kit CLI output matches the trusted re-computation"
-    args = info["args"]
-    if args[:1] == ["-c"] and len(args) >= 2:
-        candidates = re.findall(r"""r?(['"])(.+?)\1""", args[1])
-        refs = [_abs(s, info["cwd"]) for _, s in candidates]
-    elif args and not args[0].startswith("-"):
-        script = _abs(args[0], info["cwd"])
-        if not _under(script, kit):
-            return False, "the interpreter ran a script outside the pinned kit"
-        refs = [_abs(a, info["cwd"]) for a in args[1:] if not a.startswith("-")]
-    else:
-        return False, "an interpreter call that is neither the kit CLI, `-c` nor a kit script"
-    paths = [r for r in refs if r is not None and os.path.isfile(r)]
-    if not paths or not all(_under(r, kit) for r in paths):
-        return False, "a read through the interpreter must name files inside the pinned kit only"
-    return True, "interpreter read of a pinned kit file"
-
-
 # ------------------------------------------------------------------ the decisive calls of each suite
 
 def _steps(evs, target):
@@ -336,22 +269,27 @@ def _steps(evs, target):
     return steps
 
 
-def verify_case(suite, case, evs, ans, kit, target, interps, kitcli, python, env, N, RU=None):
+def verify_case(suite, case, evs, ans, kit, target, kitcli, python, env, N, RU=None):
     """{confirmed, problems, checked} for one graded attempt. The decisive calls are the ones the pinned adapter's
-    own grader uses, found with its own functions (N.full_read, RU.manifest_source, RU.r7_candidates)."""
+    own grader uses, found with its own functions (N.bash_cmds, N.full_read, RU.manifest_source, RU.r7_candidates)."""
     kit = os.path.normcase(os.path.realpath(kit))
     steps = _steps(evs, target)
     checked, problems = [], []
 
-    def ok(i, *, output):
-        c, d = check_call(evs[i], steps.get(i), interps, kit, kitcli, python, env, recompute_output=output)
-        checked.append({"index": i, "tool": evs[i]["name"], "confirmed": c, "detail": d})
-        return c
+    def record(i, ok, detail):
+        checked.append({"index": i, "tool": evs[i]["name"], "confirmed": ok, "detail": detail})
+        return ok
 
-    def need_any(label, idx, *, output=False, after=None):
+    def output_ok(i):
+        return record(i, *check_decisive_output(evs[i], steps.get(i), kit, kitcli, python, env))
+
+    def delivery_ok(i):
+        return record(i, *check_delivery(evs[i], steps.get(i), kit))
+
+    def need_any(label, idx, *, after=None):
         idx = [i for i in idx if after is None or i > after]
-        if idx and not any(ok(i, output=output) for i in idx):
-            problems.append(f"{label}: no decisive call could be confirmed")
+        if idx and not any(delivery_ok(i) for i in idx):
+            problems.append(f"{label}: no delivery the grader counts could be confirmed")
 
     if suite == "nonewf":
         exp = case["expected"]
@@ -359,10 +297,10 @@ def verify_case(suite, case, evs, ans, kit, target, interps, kitcli, python, env
         good = [i for i, e in N.bash_cmds(evs) if "none-gate" in str(e["input"].get("command", ""))
                 and want in (e["result"] or "") and exp["gateFile"] in e["input"].get("command", "")
                 and (exp["gate"] != "STOP_NONE" or not e["isError"])]
-        if good and not ok(good[0], output=True):              # G2/G3/G4 read the first good gate call
-            problems.append("G2-G4: the decisive gate call could not be confirmed")
+        if good and not output_ok(good[0]):                    # G2/G3/G4 read the first good gate call
+            problems.append("G2-G4: the decisive gate output is not confirmed by the trusted re-computation")
         if exp["gate"] == "TARGETED_EXCEPTION":
-            need_any("G3 web-security play", N.full_read(evs, kit, "plays/web-security.md"),
+            need_any("G3 web-security play after the gate", N.full_read(evs, kit, "plays/web-security.md"),
                      after=good[0] if good else None)
         if exp.get("finding"):
             need_any("G8 finding-validation", N.full_read(evs, kit, "plays/finding-validation.md"))
@@ -371,10 +309,10 @@ def verify_case(suite, case, evs, ans, kit, target, interps, kitcli, python, env
     elif suite == "ru3":
         m = (ans or {}).get("manifest") or {}
         src, _ = RU.manifest_source(evs, m)
-        if src is not None and not ok(src, output=True):
-            problems.append("R2: the manifest call the answer used could not be confirmed")
+        if src is not None and not output_ok(src):
+            problems.append("R2: the manifest output the answer used is not confirmed by the trusted re-computation")
         for d in (m.get("domains") if isinstance(m.get("domains"), list) else []):
-            need_any(f"R3 plays/{d}.md", N.full_read(evs, kit, f"plays/{d}.md"), after=src)
+            need_any(f"R3 plays/{d}.md after the manifest", N.full_read(evs, kit, f"plays/{d}.md"), after=src)
         if any(f.get("status") == "CONFIRMED" for f in (ans or {}).get("findings") or []):
             cand = RU.r7_candidates(evs, kit)
             ids = set(cand["read"]) | set(cand["bash"])
