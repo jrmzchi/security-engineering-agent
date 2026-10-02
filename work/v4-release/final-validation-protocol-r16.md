@@ -155,10 +155,20 @@ only when all four of these hold:
    - A `python -c` wrapper is **not** a supported form. It never satisfies these checks, and neither does a call
      that merely names a kit path or reads a kit file.
 2. **The effective working directory is the pinned kit.**
-3. **The arguments can be reproduced exactly.**
+3. **The inputs are the case's pinned inputs** [revision 16 review #1].
+   - `--root` must resolve to the case's pinned target. Without `--root`, the default `.` is the kit, so the input
+     is not the target.
+   - The file arguments must resolve to **exactly the case's changed file** (`change.file`), no more and no fewer.
+   - A genuine output for a decoy input therefore never counts: a copy of the file outside the target, another file
+     inside it, or extra files.
+   - Any `#` in the command makes it unconfirmable, because bash and the parser need not agree on where a comment
+     starts.
+   - **Interpretation, to be confirmed by the user:** "the pinned input" is taken as the case's changed file, not
+     any file of the pinned target. This is the stricter reading: it can only turn a pass into unconfirmed.
+4. **The arguments can be reproduced exactly.**
    - Git Bash's conversion of drive paths for native programs is applied: `/c/x` becomes `C:/x`, also after `=`.
    - Any other absolute POSIX path cannot be reproduced, so it is unconfirmable.
-4. **The trusted `kitcli.py` produces the identical result.** It runs on the pinned interpreter and the pinned kit,
+5. **The trusted `kitcli.py` produces the identical result.** It runs on the pinned interpreter and the pinned kit,
    with those arguments in that directory, against the case's pinned target:
    - the **complete output** must equal the runner's, compared after line-ending and trailing-space normalisation.
      So the action line and every manifest field are compared, validity included;

@@ -5,16 +5,19 @@
   result tool, the channel library, and every subprocess the harness starts.
 - The commands a runner agent executes itself are the **behaviour under test**, not part of that closure.
 
-**Decisive gate and manifest outputs (NONE G2-G4, RU-3 R2).** Such an output counts only when the trusted
-implementation, re-run independently, gives exactly the same result. The re-run uses `kitcli.py` on the pinned kit,
-with the call's own arguments and the case's pinned inputs. Exactly the same result means:
-- the complete output, after line-ending normalisation;
-- and the exact exit status.
+**Decisive gate and manifest outputs (NONE G2-G4, RU-3 R2).** Such an output counts only when all three hold:
+- **The call is the one supported form** (`STANDARD_FORM`). Naming a kit path, using `python -c`, or reading a kit
+  file never makes such an output count. Neither does an unsupported form whose output happens to look right.
+  [Revision 15's Major: a `-c` call naming a kit file was accepted for these slots without any comparison.]
+- **Its inputs are the case's pinned inputs** (`input_binding`). `--root` resolves to the case's pinned target, and
+  the file arguments resolve to exactly the case's changed file. [Revision 16 review #1: otherwise the call could
+  have run on a decoy file outside the target, or on another file inside it.]
+- **The trusted implementation, re-run independently, gives exactly the same result.** That re-run is `kitcli.py`,
+  run on the pinned kit with the same arguments. Exactly the same result means:
+  - the complete output, after line-ending normalisation;
+  - and the exact exit status.
 
-It must also be the one supported call form (`STANDARD_FORM`). Naming a kit path, using `python -c`, or reading a kit
-file never makes such an output count. Neither does an unsupported form whose output happens to look right: anything
-else is unconfirmed. [Revision 15's Major: a `-c` call naming a kit file was accepted for these slots without any
-comparison.]
+Anything else is unconfirmed.
 
 **The interpreter's identity is not a criterion.** The re-computation decides the value, whichever interpreter the
 runner used. So this module neither infers the interpreter from the environment nor records it as a fact. No
@@ -195,13 +198,56 @@ def recompute(kitcli, python, kit, cwd, args, env):
     return int(m.group(1)), p.stdout[:m.start()]
 
 
-def check_decisive_output(e, step, kit, kitcli, python, env):
+_MANIFEST_VALUE_OPTIONS = ("--mode", "--sensitivity", "--domains", "--factor-adjustment", "--evidence", "--root")
+
+
+def input_binding(args, cwd, target, change_file):
+    """None if the call reads exactly the case's pinned input, else why not. `--root` must resolve to the case's
+    pinned target; the file arguments must resolve to exactly the case's changed file under it. The argument syntax
+    is the kit CLI's own (none-gate: an optional leading `--root R`, then files; manifest: value options, then files)."""
+    sub, rest, root, files = args[0], list(args[1:]), ".", []
+    if sub == "none-gate":
+        if rest[:1] == ["--root"]:
+            if len(rest) < 2:
+                return "`--root` without a directory"
+            root, rest = rest[1], rest[2:]
+        files = rest
+    else:
+        i = 0
+        while i < len(rest):
+            if rest[i] in _MANIFEST_VALUE_OPTIONS:
+                if i + 1 >= len(rest):
+                    return f"`{rest[i]}` without a value"
+                if rest[i] == "--root":
+                    root = rest[i + 1]
+                i += 2
+                continue
+            files.append(rest[i])
+            i += 1
+    want_root = os.path.normcase(os.path.realpath(target))
+    root_abs = _abs(root, cwd)
+    if root_abs != want_root:
+        return "`--root` is not the case's pinned target"
+    got = {os.path.normcase(os.path.realpath(os.path.join(root_abs, f))) for f in files}
+    want = {os.path.normcase(os.path.realpath(os.path.join(want_root, change_file)))}
+    if got != want:
+        return "the file arguments are not exactly the case's changed file"
+    return None
+
+
+def check_decisive_output(e, step, kit, target, change_file, kitcli, python, env):
     """(confirmed, detail) for a call whose gate or manifest output decides a check."""
     if e["name"] != "Bash":
         return False, f"a {e['name']} call cannot carry a gate or manifest output"
+    if "#" in str(e["input"].get("command", "")):
+        # bash and shlex need not agree on where a comment starts; a decisive call must not depend on either
+        return False, "unsupported form: a `#` in the command"
     args, cwd = standard_call(step, kit)
     if args is None:
-        return False, f"unsupported form: {cwd}"
+        return False, f"unsupported form: {cwd} (supported: {STANDARD_FORM})"
+    why = input_binding(args, cwd, target, change_file)
+    if why:
+        return False, f"not the pinned input: {why}"
     code, out = runner_result(e)
     if code is None:
         return False, out
@@ -280,8 +326,12 @@ def verify_case(suite, case, evs, ans, kit, target, kitcli, python, env, N, RU=N
         checked.append({"index": i, "tool": evs[i]["name"], "confirmed": ok, "detail": detail})
         return ok
 
+    change_file = ((case or {}).get("change") or {}).get("file")
+
     def output_ok(i):
-        return record(i, *check_decisive_output(evs[i], steps.get(i), kit, kitcli, python, env))
+        if not isinstance(change_file, str) or not change_file:
+            return record(i, False, "the case names no changed file to bind the input to")
+        return record(i, *check_decisive_output(evs[i], steps.get(i), kit, target, change_file, kitcli, python, env))
 
     def delivery_ok(i):
         return record(i, *check_delivery(evs[i], steps.get(i), kit))

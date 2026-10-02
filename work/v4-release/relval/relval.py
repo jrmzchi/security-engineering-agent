@@ -117,7 +117,7 @@ def bases(cfg):
 
 
 def config_problems(cfg, need_pins=True):
-    """[] if `cfg` is a complete revision-15 run config whose lists are exactly the required ones; else the problems.
+    """[] if `cfg` is a complete revision-16 run config whose lists are exactly the required ones; else the problems.
     `need_pins=False` is the draft before the pin-generation bases ran: every input pin may then be absent."""
     if not isinstance(cfg, dict):
         return ["config is not an object"]
@@ -249,12 +249,12 @@ def plan_binding_problems(cfg, planning_repo):
     rc, full = _git(planning_repo, "rev-parse", "--verify", f"{commit}^{{commit}}")
     if rc != 0 or full.decode("ascii", "replace").strip() != commit:
         return [f"planCommit {commit[:12]} is not a commit of RELVAL_PLANNING_REPO"]
-    rc, raw = _git(planning_repo, "ls-tree", "-r", "--name-only", commit, "--",
+    rc, raw = _git(planning_repo, "ls-tree", "-r", "-z", "--name-only", commit, "--",
                    *[f"tools/{p}/" for p in PLAN_PACKAGES], *PLAN_MODULES)
     if rc != 0:
         return ["the plan file list cannot be read from planCommit"]
     pattern = re.compile(r"tools/(%s)/[^/]+\.py" % "|".join(PLAN_PACKAGES))
-    expected = sorted(n for n in raw.decode("utf-8").splitlines() if n in PLAN_MODULES or pattern.fullmatch(n))
+    expected = sorted(n for n in raw.decode("utf-8").split("\0") if n and (n in PLAN_MODULES or pattern.fullmatch(n)))
     pinned = sorted(cfg["tree"]["plan"])
     out = []
     if expected != pinned:
@@ -262,7 +262,9 @@ def plan_binding_problems(cfg, planning_repo):
         out.append(f"plan pins differ from planCommit's file list (missing {missing[:3]}, extra {extra[:3]})")
     for path in sorted(set(expected) & set(pinned)):
         rc, blob = _git(planning_repo, "show", f"{commit}:{path}")
-        if rc != 0 or closure.sha_bytes(blob) != cfg["tree"]["plan"][path]:
+        if rc != 0:
+            out.append(f"{path} cannot be read from planCommit")
+        elif closure.sha_bytes(blob) != cfg["tree"]["plan"][path]:
             out.append(f"plan pin of {path} differs from planCommit's content")
     return out
 

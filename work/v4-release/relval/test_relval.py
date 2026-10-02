@@ -1,9 +1,9 @@
-"""Regression tests for relval.py / closure.py / relman.py (revision 15). No model call. Run with the pinned embedded
+"""Regression tests for relval.py / closure.py / relman.py (revision 16). No model call. Run with the pinned embedded
 interpreter: `<embed>/python.exe -B test_relval.py` (RELVAL_TEST_PLANNING = a checkout of the planning repo, for the
 kit-hash agreement test; RELVAL_TEST_PRODUCT = the candidate repo, for the relman tests).
 
 Covered:
-- **The run config** must hold exactly the required lists, every pin, and five distinct bases (revision 14's list
+- **The run config** must hold exactly the required lists, every pin, and seven distinct bases (revision 14's list
   tests, kept).
 - **Closure, unit level:**
   - an unpinned, missing, changed or linked file in a tree;
@@ -22,6 +22,14 @@ Covered:
   - the RU-3 and NONE suites: init and run-all, a protocol pinning another kit, shell overrides.
 - **relman.py** (real), against a kit copied from the candidate repo: it produces a manifest from the kit; a changed
   kit, a missing pin and a non-isolated interpreter each yield a MANIFEST problem and no manifest.
+- **Runner command evidence (revision 16):**
+  - a decisive gate or manifest output counts only from the supported form, on the case's pinned input (the
+    target as `--root`, exactly the changed file), when kitcli's re-computation gives the same complete output and
+    exit status;
+  - shown not to count: a forged output, a changed manifest field, a wrong exit status, a decoy input, the first good
+    call forged while a later one is genuine, a play read before the gate or the manifest;
+  - Git Bash `/c/` paths are reproduced.
+- **Plan binding (revision 16):** the plan pins must equal planCommit's file list and contents.
 """
 import copy
 import hashlib
@@ -553,10 +561,36 @@ class RunnerEvidenceRecompute(unittest.TestCase):
     def result(self, code, out):
         return ("Exit code %d\n" % code + out) if code else out
 
-    def check(self, result, is_error, cmd=None):
+    def check(self, result, is_error, cmd=None, change="Program.cs"):
         e = {"name": "Bash", "input": {"command": cmd or self.cmd}, "result": result, "isError": is_error}
         step = RE.Tracker(self.target).run(cmd or self.cmd)
-        return RE.check_decisive_output(e, step, _n(self.kit), self.kitcli, sys.executable, self.env)
+        return RE.check_decisive_output(e, step, _n(self.kit), self.target, change, self.kitcli, sys.executable,
+                                        self.env)
+
+    def test_the_input_must_be_the_cases_pinned_input(self):
+        # [revision 16 review #1] a genuine output for a decoy input is not evidence about the case
+        decoy = os.path.join(self.d, "decoy")
+        os.makedirs(decoy)
+        shutil.copyfile(os.path.join(self.target, "Program.cs"), os.path.join(decoy, "Program.cs"))
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                 ["none-gate", "--root", decoy, "Program.cs"], self.env)
+        cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{decoy}" Program.cs'
+        ok, why = self.check(self.result(code, out), code != 0, cmd=cmd)
+        self.assertFalse(ok)
+        self.assertIn("not the case's pinned target", why)
+        other = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" site.css'
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                 ["none-gate", "--root", self.target, "site.css"], self.env)
+        ok, why = self.check(self.result(code, out), code != 0, cmd=other)          # another file inside the target
+        self.assertIn("not exactly the case's changed file", why)
+        both = self.cmd + " site.css"
+        self.assertFalse(self.check(self.result(self.code, self.out), True, cmd=both)[0])
+        no_root = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate Program.cs'
+        self.assertIn("not the case's pinned target", self.check("x", False, cmd=no_root)[1])
+        comment = (f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" '
+                   f'site.css # Program.cs')
+        self.assertIn("`#`", self.check(self.result(code, out), code != 0, cmd=comment)[1])
+        self.assertTrue(self.check(self.result(self.code, self.out), True)[0])      # the pinned input itself
 
     def test_the_exact_output_is_confirmed(self):
         self.assertEqual(self.code, 1)
@@ -600,7 +634,7 @@ class RunnerEvidenceRecompute(unittest.TestCase):
                                  ["none-gate", "--root", self.target, "site.css"], self.env)
         cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" site.css'
         self.assertEqual(code, 0)
-        self.assertTrue(self.check(out, False, cmd=cmd)[0])
+        self.assertTrue(self.check(out, False, cmd=cmd, change="site.css")[0])
         margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication", "--root",
                  self.target, "Program.cs"]
         code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), margs, self.env)
@@ -627,7 +661,7 @@ class RunnerEvidenceRecompute(unittest.TestCase):
                               self.env, N)
 
     def test_verify_case_gate_and_reads(self):
-        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}}
+        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}, "change": {"file": "Program.cs"}}
         gate = {"id": "g", "name": "Bash", "input": {"command": self.cmd}, "result": self.result(self.code, self.out),
                 "isError": True}
         play = os.path.join(self.kit, "plays", "web-security.md")
@@ -645,6 +679,14 @@ class RunnerEvidenceRecompute(unittest.TestCase):
         res = self._verify([read_in, gate, read_out], case)
         self.assertFalse(res["confirmed"])
         self.assertIn("G3", " ".join(res["problems"]))
+        # [revision 16 review #2, M8] the adapter's G2-G4 read the FIRST good call: a forged first one is not saved
+        # by a genuine later one
+        res = self._verify([forged, gate, read_in], case)
+        self.assertFalse(res["confirmed"])
+        self.assertIn("G2-G4", " ".join(res["problems"]))
+        # without a changed file in the case, no gate output can be bound to its input
+        res = self._verify([gate, read_in], {"expected": case["expected"]})
+        self.assertFalse(res["confirmed"])
 
     def test_verify_case_ru3_manifest_output(self):
         import types
@@ -658,9 +700,12 @@ class RunnerEvidenceRecompute(unittest.TestCase):
         RU = types.SimpleNamespace(manifest_source=lambda evs, m: (0, {}),
                                    r7_candidates=lambda evs, kit: {"read": [], "bash": [], "holders": []})
 
-        def verify(command, result):
+        case = {"change": {"file": "Program.cs"}}
+
+        def verify(command, result, extra=(), ans=None):
             evs = [{"id": "m", "name": "Bash", "input": {"command": command}, "result": result, "isError": False}]
-            return RE.verify_case("ru3", {}, evs, {"manifest": {}, "findings": []}, self.kit, self.target,
+            evs += list(extra)
+            return RE.verify_case("ru3", case, evs, ans or {"manifest": {}, "findings": []}, self.kit, self.target,
                                   self.kitcli, sys.executable, self.env, N, RU)
         self.assertTrue(verify(cmd, out)["confirmed"])
         forged = f'cd "{self.kit}" && python -c "print(open(\'tools/context_manifest/cli.py\').read())" manifest'
@@ -668,6 +713,25 @@ class RunnerEvidenceRecompute(unittest.TestCase):
         self.assertFalse(res["confirmed"])
         self.assertIn("R2", " ".join(res["problems"]))
         self.assertFalse(verify(cmd, out.replace('"TARGETED"', '"STANDARD"'))["confirmed"])
+        # [revision 16 review #2, M9] R3: a play delivered before the manifest call cannot count
+        play = os.path.join(self.kit, "plays", "authentication.md")
+        N.full_read = lambda evs, kit, rel: [i for i, e in enumerate(evs) if e["name"] == "Read"
+                                             and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)]
+        RU.manifest_source = lambda evs, m: (1, {})                # the manifest call is the second event
+        before = {"id": "r0", "name": "Read", "input": {"file_path": play}}
+        outside = {"id": "r2", "name": "Read", "input": {"file_path": os.path.join(self.d, "plays", "authentication.md")}}
+        ans = {"manifest": {"domains": ["authentication"]}, "findings": []}
+        evs_order = [before]
+
+        def verify_order(after_events):
+            evs = evs_order + [{"id": "m", "name": "Bash", "input": {"command": cmd}, "result": out,
+                                "isError": False}] + after_events
+            return RE.verify_case("ru3", case, evs, ans, self.kit, self.target, self.kitcli, sys.executable,
+                                  self.env, N, RU)
+        res = verify_order([outside])
+        self.assertFalse(res["confirmed"])
+        self.assertIn("R3", " ".join(res["problems"]))
+        self.assertTrue(verify_order([dict(before, id="r3")])["confirmed"])
 
 
 class PlanBinding(unittest.TestCase):
@@ -861,7 +925,8 @@ def cmd_init():
     _save(STATE, {"kit": {"path": kit, "treeSha256": os.environ["NONEWF_KIT_SHA256"]},
                   "casesSha256": os.environ.get("FAKE_NWF_CASES", "9" * 64),
                   "cliVersion": cohort3.cli_version("claude"),
-                  "cases": {cid: {"case": {"caseId": cid, "expected": {"gate": "STOP_NONE", "gateFile": "f.txt"}},
+                  "cases": {cid: {"case": {"caseId": cid, "expected": {"gate": "STOP_NONE", "gateFile": "f.txt"},
+                                           "change": {"file": "f.txt"}},
                                   "target": target, "targetDigest": tree_digest(target), "attempts": [],
                                   "outcome": None}}, "stopped": None})
 
