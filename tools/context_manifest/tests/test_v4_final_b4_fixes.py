@@ -166,6 +166,54 @@ class SecretShapes(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 5.0)
 
 
+# ------------------------------------------------------------------ budget question
+
+
+class BudgetQuestionMatchesTheGate(unittest.TestCase):
+    """[V4 final, second B4 cycle; re-review Nit 3] The gate compares against the caller-adjusted budget for the
+    sensitivity Jev declares. The request now tells Jev that minimum for every sensitivity it may declare, and the
+    gate itself is unchanged: an answer at the stated minimum passes, one level below is refused."""
+
+    def _answers(self, req, sensitivity, budget):
+        return answer_payload(req, yes_domains={"authorization"}, review_budget=budget, sensitivity=sensitivity)
+
+    def test_the_stated_minimum_is_exactly_the_gate(self):
+        levels = ("MINIMAL", "FOCUSED", "ELEVATED", "AUDIT")
+        for floor in ("LOW", "MODERATE", "HIGH"):
+            for adj in (-1, 0, 1):
+                inp = jev_adapter.AllowedInput(review_mode="TARGETED", target_files=("a/R.cs",),
+                                               domain_floor=frozenset({"authorization"}), sensitivity_floor=floor,
+                                               factor_adjustment=adj,
+                                               factors_evidence=("Reversibility",) if adj < 0 else ())
+                req = jev_adapter.build_request(inp)
+                table = req.state["deterministic_floor"]["review_budget_caller_adjusted_by_sensitivity"]
+                self.assertEqual(list(table), [s for s in ("NONE", "LOW", "MODERATE", "HIGH")
+                                               if ("NONE", "LOW", "MODERATE", "HIGH").index(s) >= ("NONE", "LOW", "MODERATE", "HIGH").index(floor)])
+                self.assertEqual(table[floor], req.state["deterministic_floor"]["review_budget_caller_adjusted"])
+                for declared, minimum in table.items():
+                    with self.subTest(floor=floor, adj=adj, declared=declared):
+                        parsed = jev_adapter.parse_response(self._answers(req, declared, minimum), inp, req)
+                        self.assertEqual(parsed.manifest["reviewBudget"], minimum)
+                        i = levels.index(minimum)
+                        if i > 0:
+                            with self.assertRaises(jev_adapter.PolicyFloorError):
+                                jev_adapter.parse_response(self._answers(req, declared, levels[i - 1]), inp, req)
+
+    def test_the_question_says_the_minimum_rises_with_the_declared_sensitivity(self):
+        req = jev_adapter.build_request(jev_adapter.AllowedInput(
+            review_mode="TARGETED", target_files=("a/R.cs",), domain_floor=frozenset({"authorization"}),
+            sensitivity_floor="MODERATE"))
+        text = req.questions["review_budget"]["instructions"]
+        self.assertIn("review_budget_caller_adjusted_by_sensitivity", text)
+        self.assertIn("the minimum rises with it", text)
+        self.assertEqual(req.state["deterministic_floor"]["review_budget_caller_adjusted_by_sensitivity"],
+                         {"MODERATE": "FOCUSED", "HIGH": "ELEVATED"})
+        req = jev_adapter.build_request(jev_adapter.AllowedInput(
+            review_mode="DEEP", target_files=("a/R.cs",), domain_floor=frozenset({"authorization"})))
+        self.assertNotIn("review_budget_caller_adjusted_by_sensitivity", req.state["deterministic_floor"])
+        self.assertNotIn("rises", req.questions["review_budget"]["instructions"])
+
+
 # ------------------------------------------------------------------ signal floor
 
 

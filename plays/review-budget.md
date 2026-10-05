@@ -472,14 +472,18 @@ Context Manifest producers             the built-in producer takes its
                                        does NOT take its level from it: Jev
                                        chooses a level, which is accepted
                                        only inside the function's legal
-                                       range, and below the function's
-                                       caller-adjusted result only under
-                                       skills/security-review/SKILL.md step
-                                       1's named-Factor/confidence rule;
-                                       otherwise the built-in manifest with
-                                       the function's result is used. So the
-                                       function computes every non-Jev level
-                                       and bounds every Jev level
+                                       range and never below the function's
+                                       caller-adjusted result (computed for
+                                       the sensitivity the candidate
+                                       declares): that result is a gate, and
+                                       no confidence or named Factor lets
+                                       Jev go below it. A lower answer
+                                       discards the whole candidate
+                                       (below_floor) and the built-in
+                                       manifest with the function's result
+                                       is used. So the function computes
+                                       every non-Jev level and bounds every
+                                       Jev level from below
 ```
 
 **Without a working Python 3 interpreter** (the inline fallback, fallback

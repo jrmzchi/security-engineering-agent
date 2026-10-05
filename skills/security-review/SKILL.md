@@ -238,8 +238,12 @@ Final findings
    exist. That file is repository content with no verifiable origin
    (anyone who can commit can write a REJECTED record that matches a
    real vulnerability), and `tools/feedback_store/eligibility.py`'s
-   `decide_reuse()` refuses every record, whatever it contains. Do not
-   write rejection records to it either: none could be used. A REJECTED
+   `decide_reuse()` refuses every record, whatever it contains. A review
+   never writes to the file: no rejection record (none could be used),
+   and never a rewrite or "repair" of a store it found degraded or
+   corrupt, which would destroy records it could not read. Recording a
+   human-discovered miss (`plays/finding-validation.md`) is a separate,
+   explicit action, not a step of a review. A REJECTED
    record is not evidence for or against a candidate; when the review
    confirms a finding that such a record calls REJECTED, the review's
    notes say so. Offering reuse again needs a separate trust model in

@@ -512,45 +512,62 @@ def load(path: str, *, repo_root: str) -> LoadResult:
                 "and then call recover_quarantine(), which verifies them first."
             ),
         )
-    unusable = _unusable_lock_path(path, repo_root=repo_root)
-    if unusable is not None:
+    blocked = _blocking_lock_path(path, repo_root=repo_root)
+    if blocked is not None:
+        lock, why = blocked
         return LoadResult(
             store=None, ok=False, degraded=True,
             reason=(
-                f"the lock path {unusable!r} exists and is not a regular file: no writer can take this lock, so a "
-                "contradicted record could neither be marked STALE nor quarantined. No record may be reused until "
-                "it is removed by hand."
+                f"the lock path {lock!r} {why}: a writer may be unable to take this lock, so a contradicted record "
+                "could be neither marked STALE nor quarantined. No record may be reused while it is there; a "
+                "person removes it by hand after checking no writer is running."
             ),
         )
     return _load_unchecked(path, repo_root=repo_root)
 
 
 def _lock_paths_for(path: str):
-    """Every lock-mechanism path of the store and of its quarantine marker: each lock and its breaker marker."""
+    """Every lock-mechanism path of the store and of its quarantine marker, each as (path, is_breaker_marker): the
+    store's lock, its breaker marker, the quarantine's lock and its breaker marker."""
     for lock in (_lock_path_for(path), _lock_path_for(_quarantine_path_for(path))):
-        yield lock
-        yield _breaker_path_for(lock)
+        yield lock, False
+        yield _breaker_path_for(lock), True
 
 
-def _unusable_lock_path(path: str, *, repo_root: str) -> Optional[str]:
-    """[ADDED, V4 final, B4 security review Major 2] The first lock path that exists but is not a regular file, or None.
+def _blocking_lock_path(path: str, *, repo_root: str):
+    """[ADDED, V4 final, B4 security review Major 2; CORRECTED in the second B4 cycle] The first lock-mechanism path
+    that could stop a writer for good, as (path, why), or None.
 
-    A directory (or a link, a junction, any other object) at a lock path can never be created with `O_EXCL` nor
-    removed as a stale lock, so every write fails: `invalidate_contradicted()` cannot mark a record STALE, and its
-    quarantine, which takes `<path>.quarantine.lock`, fails too. Such an object is easy to commit to a repository.
-    `load()` therefore reports the store degraded while one exists, so a record that could not be invalidated is
-    never reusable. A regular file is an ordinary lock (a writer at work, or a stale lock that ages out) and is
-    fine. A path that cannot be inspected counts as unusable (fail closed)."""
-    for lock in _lock_paths_for(path):
+    `invalidate_contradicted()` must be able to take `<path>.lock` (to mark a record STALE) or, failing that,
+    `<path>.quarantine.lock` (to quarantine the store). Any of these, committed to a repository, can stop it for
+    good, and `load()` would not know:
+    - A **breaker marker** (`<lock>.break`), whatever it is: a regular file, a directory, a junction, a link. A
+      marker left behind is never removed automatically (`_break_stale_lock`), and while it exists the stale lock
+      it guards is never broken, so a stale regular-file lock blocks every writer. [The first version tested only
+      the object's type, so four committed regular files reproduced the original Major.] A legitimate marker lives
+      only while a waiter breaks a stale lock; a `load()` that sees one then reports degraded for that moment,
+      the fail-closed direction.
+    - A **lock** that is not a regular file (a directory, a junction, a link, anything else): it can never be
+      created with `O_EXCL` nor removed as a stale lock. A regular-file lock is an ordinary lock: a writer at work,
+      or a stale lock that the breaker removes once it is older than LOCK_STALE_SECONDS.
+    - Any path whose kind cannot be established: an exception while resolving or inspecting it counts as blocking
+      (fail closed). Only "it does not exist" (FileNotFoundError) counts as absent.
+    Nothing here removes or trusts an existing marker: removing one stays a person's decision."""
+    for lock, is_breaker in _lock_paths_for(path):
         try:
             _resolve_safe(lock, repo_root)
             info = os.lstat(lock)
         except FileNotFoundError:
             continue
-        except (OSError, StoreError):
-            return lock
+        except NotADirectoryError:
+            # POSIX: a parent of the path is not a directory (for example `.security` is a regular file).
+            return lock, "cannot be inspected (a parent directory of it is not a directory)"
+        except Exception as exc:  # noqa: BLE001 -- any failure to establish the kind is fail closed
+            return lock, f"cannot be inspected ({type(exc).__name__})"
+        if is_breaker:
+            return lock, "exists (a stale-lock breaker marker, which is never removed automatically)"
         if not stat.S_ISREG(info.st_mode):
-            return lock
+            return lock, "exists and is not a regular file"
     return None
 
 

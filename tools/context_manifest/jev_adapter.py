@@ -255,7 +255,17 @@ def build_request(inp: AllowedInput) -> JevRequest:
     budget_sensitivity = inp.sensitivity_floor if inp.review_mode == "TARGETED" else None
     lo, hi = budget_mod.legal_range(inp.review_mode, budget_sensitivity)
     starting = budget_mod.starting_point(inp.review_mode, budget_sensitivity)
-    caller_adjusted = _caller_adjusted_budget(inp.review_mode, budget_sensitivity, inp.factor_adjustment)
+    by_sensitivity = None
+    if inp.review_mode == "TARGETED":
+        # [V4 final, second B4 cycle; re-review Nit] The gate compares against the caller-adjusted budget for the
+        # sensitivity Jev DECLARES, so Jev is told that minimum for every sensitivity it may declare (the floor's
+        # own entry is the caller-adjusted budget below).
+        order = list(budget_mod.SENSITIVITIES)
+        by_sensitivity = {s: _caller_adjusted_budget("TARGETED", s, inp.factor_adjustment)
+                          for s in order[order.index(inp.sensitivity_floor):]}
+        caller_adjusted = by_sensitivity[inp.sensitivity_floor]
+    else:
+        caller_adjusted = _caller_adjusted_budget(inp.review_mode, budget_sensitivity, inp.factor_adjustment)
 
     state: Dict[str, Any] = {
         "review_mode": inp.review_mode,
@@ -268,6 +278,8 @@ def build_request(inp: AllowedInput) -> JevRequest:
             "review_budget_caller_adjusted": caller_adjusted,
         },
     }
+    if by_sensitivity is not None:
+        state["deterministic_floor"]["review_budget_caller_adjusted_by_sensitivity"] = by_sensitivity
     if inp.diff_summary:
         state["diff_summary"] = inp.diff_summary
     if inp.change_summary:
@@ -319,6 +331,10 @@ def build_request(inp: AllowedInput) -> JevRequest:
             "`deterministic_floor.review_budget_starting_point`, and the caller's own Factors analysis already "
             "concluded `deterministic_floor.review_budget_caller_adjusted`. The answer must not be lower than "
             "that conclusion; choosing a higher level is always allowed."
+            + (" If you choose a higher sensitivity than `deterministic_floor.sensitivity_required`, the minimum "
+               "rises with it: the answer must not be lower than the level "
+               "`deterministic_floor.review_budget_caller_adjusted_by_sensitivity` gives for the sensitivity you "
+               "choose." if inp.review_mode == "TARGETED" else "")
         ),
         "criteria": {level: _LEVEL_DESCRIPTIONS[level] for level in budget_mod.LEVELS},
     }

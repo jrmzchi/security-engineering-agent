@@ -181,6 +181,138 @@ class LockPathObjects(_Repo):
         self.assertTrue(res.degraded)                          # before the fix: ok, and r1 still reusable
 
 
+def _make_link(kind, target, link):
+    """Create a junction or a directory symlink at `link`, or raise unittest.SkipTest when the platform does not
+    allow it (a junction needs Windows; a symlink needs a privilege on Windows)."""
+    if kind == "junction":
+        try:
+            import _winapi
+        except ImportError:
+            raise unittest.SkipTest("junctions exist only on Windows")
+        _winapi.CreateJunction(target, link)
+    else:
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            raise unittest.SkipTest(f"symlinks are not permitted here ({type(exc).__name__})")
+
+
+class BreakMarkers(_Repo):
+    """[V4 final, second B4 cycle] The first fix-only re-review's Major: the lock-path check tested only the type, but
+    a leftover `<lock>.break` marker is never removed automatically and blocks the stale lock it guards for good,
+    so four committed REGULAR files made invalidation fail while `load()` stayed usable. Any break marker now
+    degrades the store, whatever it is; so does any path whose kind cannot be established."""
+
+    def setUp(self):
+        super().setUp()
+        self.lock = self.path + ".lock"
+        self.qlock = self.path + ".quarantine.lock"
+        self.breakers = (self.lock + ".break", self.qlock + ".break")
+
+    def plain(self, p, age=3600):
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("committed")
+        old = time.time() - age
+        os.utime(p, (old, old))
+
+    def assertDegradedNaming(self, name):
+        res = store.load(self.path, repo_root=self.repo)
+        self.assertFalse(res.ok)
+        self.assertTrue(res.degraded)
+        self.assertIsNone(res.store)                            # no record is handed out at all
+        self.assertIn(name, res.reason)
+        return res
+
+    def test_four_regular_lock_files_degrade_and_the_forged_record_never_becomes_usable(self):
+        self.write_store(_forged_record())
+        for p in (self.lock, self.qlock, *self.breakers):
+            self.plain(p)
+        self.assertDegradedNaming(".break")                     # before the fix: ok, with the forged record
+        quick = functools.partial(store._acquire_lock, timeout=0.2)
+        with mock.patch.object(store, "_acquire_lock", quick):
+            with self.assertRaises(store.StoreError):          # the marks cannot be written, as the review showed
+                store.invalidate_contradicted(self.path, repo_root=self.repo, record_ids=["forged-1"], git_commit=None)
+        self.assertDegradedNaming(".break")                     # and the store stays unusable afterwards
+        for p in self.breakers:                                 # never removed by the store itself
+            self.assertTrue(os.path.lexists(p))
+
+    def test_a_single_regular_break_marker_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        for marker in self.breakers:
+            with self.subTest(marker=os.path.basename(marker)):
+                self.plain(marker, age=0)                       # fresh or old, it does not matter
+                try:
+                    self.assertDegradedNaming(os.path.basename(marker))
+                finally:
+                    os.remove(marker)
+
+    def test_a_break_marker_directory_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        for marker in self.breakers:
+            with self.subTest(marker=os.path.basename(marker)):
+                os.mkdir(marker)
+                try:
+                    self.assertDegradedNaming(os.path.basename(marker))
+                finally:
+                    os.rmdir(marker)
+
+    def test_a_junction_or_symlink_at_a_lock_or_break_path_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        target = os.path.join(self.repo, "elsewhere")
+        os.mkdir(target)
+        for kind in ("junction", "symlink"):
+            for p in (self.lock, self.breakers[0], self.qlock, self.breakers[1]):
+                with self.subTest(kind=kind, path=os.path.basename(p)):
+                    _make_link(kind, target, p)
+                    try:
+                        self.assertDegradedNaming(os.path.basename(p))
+                    finally:
+                        try:
+                            os.unlink(p)
+                        except OSError:
+                            os.rmdir(p)                         # a junction or a Windows directory symlink
+
+    def test_removing_the_markers_restores_normal_loading(self):
+        self.write_store(_record("r1", path=SINK))
+        for p in (self.lock, self.qlock, *self.breakers):
+            self.plain(p)
+        self.assertDegradedNaming(".break")
+        for p in self.breakers:
+            os.remove(p)
+        res = store.load(self.path, repo_root=self.repo)       # regular-file locks alone are ordinary locks
+        self.assertTrue(res.ok)
+        self.assertIn("r1", res.store["rejectionRecords"])
+        res = store.invalidate_contradicted(self.path, repo_root=self.repo, record_ids=["r1"], git_commit=None)
+        self.assertTrue(res.durable)                            # the stale locks are broken as usual
+
+    def test_an_inspection_failure_never_falls_back_to_a_normal_load(self):
+        self.write_store(_record("r1", path=SINK))
+        real_lstat, real_resolve = os.lstat, store._resolve_safe
+        failures = (PermissionError(13, "denied"), OSError(5, "I/O error"), ValueError("bad path"),
+                    RuntimeError("unexpected"), NotADirectoryError(20, "not a directory"))
+        for target in (self.lock, self.breakers[0], self.qlock, self.breakers[1]):
+            for exc in failures:
+                def lstat(p, *a, _t=target, _e=exc, **k):
+                    if os.path.normcase(os.fspath(p)) == os.path.normcase(_t):
+                        raise _e
+                    return real_lstat(p, *a, **k)
+                with self.subTest(path=os.path.basename(target), exc=type(exc).__name__), \
+                        mock.patch.object(store.os, "lstat", lstat):
+                    res = self.assertDegradedNaming(os.path.basename(target))
+                    self.assertIn("cannot be inspected", res.reason)
+            def resolve(p, root, _t=target):
+                if os.path.normcase(p) == os.path.normcase(_t):
+                    raise store.UnsafeStorePathError("escapes the repository")
+                return real_resolve(p, root)
+            with self.subTest(path=os.path.basename(target), exc="UnsafeStorePathError"), \
+                    mock.patch.object(store, "_resolve_safe", resolve):
+                self.assertDegradedNaming(os.path.basename(target))
+
+    def test_a_missing_marker_is_simply_absent(self):
+        self.write_store(_record("r1", path=SINK))
+        self.assertTrue(store.load(self.path, repo_root=self.repo).ok)
+
+
 class DependencyCoverageIsLinear(unittest.TestCase):
     def _record(self, hops):
         path = [{"path": f"src/F{i}.cs", "qualifiedSymbol": f"App.F{i}.M(int)"} for i in range(hops)]

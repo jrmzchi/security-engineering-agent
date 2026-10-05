@@ -12,10 +12,15 @@ this file shows the same shape in its persisted JSON form, produced by
 shape.
 
 `[V4 final]` **Evidence Reuse is not provided in this release**: no
-review reads a REJECTED record from this file to skip a validation, and
-no review writes one. The format is kept for a future design that first
-needs a way to verify who wrote a record (see
-`plays/finding-validation.md`).
+review reads a REJECTED record from this file to skip a validation or to
+drop a finding, and no review writes one. The format is kept for a
+future design that must first define and verify a trust model for who
+wrote a record (see `plays/finding-validation.md`). Everything below
+about reuse, staleness and quarantine describes that retained format and
+code, not what a review of this release does. The store code also loads
+a store as degraded while any lock path is unusable: a `<store>.lock` or
+`<store>.quarantine.lock` that is not a regular file, any `.break`
+marker next to either, or a path that cannot be inspected.
 
 `[V4 release]` A sibling `.security/feedback.json.quarantine` file means a
 record that a fresh validation contradicted could not be durably marked

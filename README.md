@@ -372,20 +372,20 @@ clean scan.
   confidence findings as leads, not conclusions.
 - Jev assistance is experimental, and Evidence Reuse is not provided (see
   "V4 components"). The secret check on Jev's outbound request is a
-  heuristic that misses unrecognized secret shapes. Known limitations of
-  the retained store code (`tools/feedback_store/`), which a future
-  Evidence Reuse would inherit:
+  heuristic that misses unrecognized secret shapes. The retained store
+  code (`tools/feedback_store/`) is used by no review in this release; a
+  future Evidence Reuse would first need its own, verified trust model for
+  a record's origin, and would inherit these limitations of that code:
   - **Unsupported `qualifiedSymbol` forms are refused.** They are Go
     receiver methods (`(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
     import-path forms), C++ anonymous-namespace spellings anywhere in the
     symbol, and a name without at least two qualified pieces holding an
     ASCII letter, digit or underscore (a bare name, a lone leading `::`).
-    Such records cannot be created, so reuse simply does not happen for
-    that code. A store written by an earlier version that holds such a
-    symbol degrades as a whole on load. The exact rule is in
-    `templates/feedback-store.md`.
-  - **A path containing a Unicode format character is refused**, and a diff
-    that touches such a file turns Evidence Reuse off for that run.
+    Such records cannot be created. A store written by an earlier version
+    that holds such a symbol degrades as a whole on load. The exact rule is
+    in `templates/feedback-store.md`.
+  - **A path containing a Unicode format character is refused** by the
+    store code's path checks.
   - **A store file with a duplicate JSON key** degrades as a whole.
   - **A writer holding the store's lock longer than 30 seconds can be
     treated as crashed** and its lock broken. The writer's own write is then

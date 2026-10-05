@@ -254,9 +254,9 @@ own ownership or role filter is NOT evidence of a missing control
     -> a path that reaches the object with no such check is CONFIRMED
        on that path's own evidence
     -> if every in-scope path enforces the check, REJECTED for those
-       traced paths only (a Feedback record for it covers exactly that
-       path, by its occurrence identity); unseen callers are not
-       covered by that conclusion
+       traced paths only (the conclusion covers exactly those paths,
+       never a different call path to the same sink); unseen callers
+       are not covered by that conclusion
     -> if the caller or the control that would decide it cannot be
        established from the reviewed code (e.g. there is no in-scope
        caller at all), NEEDS_VERIFICATION, naming the missing caller or
