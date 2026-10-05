@@ -132,10 +132,12 @@ def _none_gate(args) -> int:
             reasons.append(f"a signal pair requires {', '.join(sorted(decision.domains))}, but {why}")
         else:
             # A play may hold non-ASCII text, which a Windows pipe's code page cannot always encode. A real text
-            # stream is switched to UTF-8; a test's in-memory stream holds the text as it is.
+            # stream is switched to UTF-8; a test's in-memory stream holds the text as it is. The stream keeps its own
+            # error handler [revision 17 review Minor 1]: forcing "strict" over "surrogateescape" (POSIX UTF-8 mode,
+            # the C locale) broke the output at an `unread:` line naming a file with undecodable bytes.
             for stream in (sys.stdout, sys.stderr):
                 if hasattr(stream, "reconfigure"):
-                    stream.reconfigure(encoding="utf-8", errors="strict")
+                    stream.reconfigure(encoding="utf-8", errors=getattr(stream, "errors", None) or "strict")
     print("NONE_GATE")
     if action == none_gate.TARGETED_EXCEPTION:
         print(f"{action} {' '.join(sorted(decision.domains))}")

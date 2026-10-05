@@ -406,3 +406,28 @@ class GatePlayDelivery(unittest.TestCase):
         out = proc.stdout.decode("utf-8").replace("\r\n", "\n")
         self.assertIn(self.expected_block("plays/web-security.md"), out)
         self.assertTrue(any(ord(c) > 127 for c in out))
+
+
+class GateKeepsTheStreamErrorHandler(unittest.TestCase):
+    """[revision 17 review Minor 1] Switching to UTF-8 keeps the stream's own error handler: under surrogateescape
+    (POSIX UTF-8 mode, the C locale) an `unread:` line naming a file with undecodable bytes is still printed, and the
+    exception's output stays whole (action, play, manifest last, exit 1)."""
+
+    def test_surrogate_file_names_do_not_break_the_exception_output(self):
+        root = tempfile.mkdtemp(prefix="gate-esc-")
+        self.addCleanup(shutil.rmtree, root, True)
+        with open(os.path.join(root, "Program.cs"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(_CSRF)
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="ascii", errors="surrogateescape", newline="\n")
+        with mock.patch.object(sys, "stdout", stream):
+            code = cli.main(["none-gate", "--root", root, "Program.cs", "missing\udc80.cs"])
+            stream.flush()
+        self.assertEqual(stream.encoding.lower().replace("_", "-"), "utf-8")
+        self.assertEqual(stream.errors, "surrogateescape")
+        out = raw.getvalue().decode("utf-8", errors="surrogateescape")
+        lines = out.splitlines()
+        self.assertEqual((code, lines[1]), (1, "TARGETED_EXCEPTION web-security"))
+        self.assertTrue(any(ln.startswith("unread: missing") for ln in lines))
+        self.assertIn("=== END PLAY plays/web-security.md ===", out)
+        self.assertTrue(lines[-1].startswith("manifest: "))

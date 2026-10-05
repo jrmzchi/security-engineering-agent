@@ -571,7 +571,8 @@ def _blocking_lock_path(path: str, *, repo_root: str):
     locks behind while the store itself is still readable. That path is `_release_lock`'s rename of the quarantine
     lock, `<path>.quarantine.lock.release-<token>` with a 32-hex-digit token (`secrets.token_hex(16)`).
     [CORRECTED, revision 17: the first version measured `<path>.quarantine.lock.break`, 35 characters shorter, so a
-    store 214-237 characters deep loaded as usable while each release failed and left its lock for 30 s.] That rule
+    store 203-237 characters deep loaded as usable while a release (of the quarantine lock from 203, of the store
+    lock from 214) failed and left its lock for 30 s.] That rule
     also degrades a store whose system has long paths enabled: the fail-closed direction, disclosed.
     Nothing here removes or trusts an existing marker: removing one stays a person's decision."""
     directory = os.path.dirname(os.path.abspath(path))
