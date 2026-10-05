@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 
 from ... import secret_heuristic
-from .. import jev_client, orchestrator, signal_floor
+from .. import budget, jev_client, orchestrator, signal_floor
 from ..validator import Classification
 from .jev_fakes import CountingFactory, FakeJevClient, answer_payload, ok
 from .. import jev_adapter
@@ -179,8 +179,8 @@ class BudgetQuestionMatchesTheGate(unittest.TestCase):
 
     def test_the_stated_minimum_is_exactly_the_gate(self):
         levels = ("MINIMAL", "FOCUSED", "ELEVATED", "AUDIT")
-        for floor in ("LOW", "MODERATE", "HIGH"):
-            for adj in (-1, 0, 1):
+        for floor in ("NONE", "LOW", "MODERATE", "HIGH"):
+            for adj in (-3, -1, 0, 1, 3):                       # +/-3: the movement cap clamps them
                 inp = jev_adapter.AllowedInput(review_mode="TARGETED", target_files=("a/R.cs",),
                                                domain_floor=frozenset({"authorization"}), sensitivity_floor=floor,
                                                factor_adjustment=adj,
@@ -190,7 +190,12 @@ class BudgetQuestionMatchesTheGate(unittest.TestCase):
                 self.assertEqual(list(table), [s for s in ("NONE", "LOW", "MODERATE", "HIGH")
                                                if ("NONE", "LOW", "MODERATE", "HIGH").index(s) >= ("NONE", "LOW", "MODERATE", "HIGH").index(floor)])
                 self.assertEqual(table[floor], req.state["deterministic_floor"]["review_budget_caller_adjusted"])
+                ranges = req.state["deterministic_floor"]["review_budget_legal_range_by_sensitivity"]
+                self.assertEqual(ranges, {s: list(budget.legal_range("TARGETED", s)) for s in table})
+                self.assertEqual(ranges[floor], req.state["deterministic_floor"]["review_budget_legal_range"])
                 for declared, minimum in table.items():
+                    lo, hi = ranges[declared]
+                    self.assertTrue(levels.index(lo) <= levels.index(minimum) <= levels.index(hi))
                     with self.subTest(floor=floor, adj=adj, declared=declared):
                         parsed = jev_adapter.parse_response(self._answers(req, declared, minimum), inp, req)
                         self.assertEqual(parsed.manifest["reviewBudget"], minimum)
@@ -198,6 +203,34 @@ class BudgetQuestionMatchesTheGate(unittest.TestCase):
                         if i > 0:
                             with self.assertRaises(jev_adapter.PolicyFloorError):
                                 jev_adapter.parse_response(self._answers(req, declared, levels[i - 1]), inp, req)
+
+    def test_both_stated_bounds_hold_through_the_validator(self):
+        # An answer at the stated minimum and one at the top of the stated range, for each declarable sensitivity,
+        # are accepted end to end (adapter gate and validator item 7); one above the stated range is refused.
+        levels = ("MINIMAL", "FOCUSED", "ELEVATED", "AUDIT")
+        for floor in ("LOW", "MODERATE", "HIGH"):
+            for adj in (-1, 0, 1):
+                cls = Classification(sensitivity=floor, implicated_domains=frozenset({"authorization"}))
+                req = jev_adapter.build_request(jev_adapter.AllowedInput(
+                    review_mode="TARGETED", target_files=("a/R.cs",), domain_floor=frozenset({"authorization"}),
+                    sensitivity_floor=floor, factor_adjustment=adj, factors_evidence=("Reversibility",)))
+                minima = req.state["deterministic_floor"]["review_budget_caller_adjusted_by_sensitivity"]
+                ranges = req.state["deterministic_floor"]["review_budget_legal_range_by_sensitivity"]
+                for declared in minima:
+                    lo, hi = ranges[declared]
+                    cases = [(minima[declared], "success"), (hi, "success")]
+                    if levels.index(hi) < len(levels) - 1:
+                        cases.append((levels[levels.index(hi) + 1], "below_floor"))
+                    for answer, want in cases:
+                        with self.subTest(floor=floor, adj=adj, declared=declared, answer=answer):
+                            client = FakeJevClient(responder=lambda s, q, d=declared, a=answer: ok(answer_payload(
+                                jev_adapter.JevRequest(s, q), yes_domains={"authorization"}, review_budget=a,
+                                sensitivity=d)))
+                            r = orchestrator.produce_manifest(
+                                review_mode="TARGETED", target_change_files=["a/R.cs"], classification=cls,
+                                factor_adjustment=adj, factors_evidence=("Reversibility",),
+                                token_provider=lambda: FAKE_TOKEN, client_factory=lambda t, c=client: c)
+                            self.assertEqual(r.jev_outcome, want, r.manifest["degradation"])
 
     def test_the_question_says_the_minimum_rises_with_the_declared_sensitivity(self):
         req = jev_adapter.build_request(jev_adapter.AllowedInput(

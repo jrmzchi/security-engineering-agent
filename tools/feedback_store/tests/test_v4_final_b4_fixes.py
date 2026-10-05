@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import os
 import pathlib
+import stat
 import tempfile
 import time
 import unittest
@@ -197,12 +198,7 @@ def _make_link(kind, target, link):
             raise unittest.SkipTest(f"symlinks are not permitted here ({type(exc).__name__})")
 
 
-class BreakMarkers(_Repo):
-    """[V4 final, second B4 cycle] The first fix-only re-review's Major: the lock-path check tested only the type, but
-    a leftover `<lock>.break` marker is never removed automatically and blocks the stale lock it guards for good,
-    so four committed REGULAR files made invalidation fail while `load()` stayed usable. Any break marker now
-    degrades the store, whatever it is; so does any path whose kind cannot be established."""
-
+class _LockRepo(_Repo):
     def setUp(self):
         super().setUp()
         self.lock = self.path + ".lock"
@@ -222,6 +218,13 @@ class BreakMarkers(_Repo):
         self.assertIsNone(res.store)                            # no record is handed out at all
         self.assertIn(name, res.reason)
         return res
+
+
+class BreakMarkers(_LockRepo):
+    """[V4 final, second B4 cycle] The first fix-only re-review's Major: the lock-path check tested only the type, but
+    a leftover `<lock>.break` marker is never removed automatically and blocks the stale lock it guards for good,
+    so four committed REGULAR files made invalidation fail while `load()` stayed usable. Any break marker now
+    degrades the store, whatever it is; so does any path whose kind cannot be established."""
 
     def test_four_regular_lock_files_degrade_and_the_forged_record_never_becomes_usable(self):
         self.write_store(_forged_record())
@@ -311,6 +314,84 @@ class BreakMarkers(_Repo):
     def test_a_missing_marker_is_simply_absent(self):
         self.write_store(_record("r1", path=SINK))
         self.assertTrue(store.load(self.path, repo_root=self.repo).ok)
+
+
+class LocksThatNeverAgeOut(_LockRepo):
+    """[V4 final, second B4 cycle, after its independent review] Regular-file locks that cannot age out or cannot be
+    removed, and a store directory where nothing can be created, block every writer for good as well."""
+
+    def test_a_lock_dated_in_the_future_degrades(self):
+        self.write_store(_forged_record())
+        for p in (self.lock, self.qlock):
+            self.plain(p, age=-3600)                            # an hour in the future
+        self.assertDegradedNaming("in the future")
+        quick = functools.partial(store._acquire_lock, timeout=0.2)
+        with mock.patch.object(store, "_acquire_lock", quick):
+            with self.assertRaises(store.StoreError):          # the reviewer's probe: invalidation cannot proceed
+                store.invalidate_contradicted(self.path, repo_root=self.repo, record_ids=["forged-1"], git_commit=None)
+        self.assertDegradedNaming("in the future")
+        for p in (self.lock, self.qlock):                       # either one alone degrades too
+            with self.subTest(lock=os.path.basename(p)):
+                other = self.qlock if p == self.lock else self.lock
+                os.remove(other)
+                try:
+                    self.assertDegradedNaming(os.path.basename(p))
+                finally:
+                    self.plain(other, age=-3600)
+
+    def test_a_lock_within_the_clock_tolerance_is_ordinary(self):
+        self.write_store(_record("r1", path=SINK))
+        self.plain(self.lock, age=0)                            # a writer at work, just now
+        self.assertTrue(store.load(self.path, repo_root=self.repo).ok)
+
+    def test_a_read_only_lock_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        self.plain(self.qlock)
+        os.chmod(self.qlock, stat.S_IREAD)
+        try:
+            if not getattr(os.lstat(self.qlock), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_READONLY:
+                self.skipTest("no read-only file attribute on this platform (removal depends on the directory)")
+            self.assertDegradedNaming("read-only")
+        finally:
+            os.chmod(self.qlock, stat.S_IREAD | stat.S_IWRITE)
+
+    def test_an_unwritable_store_directory_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        directory = os.path.dirname(os.path.abspath(self.path))
+        real = os.access
+
+        def access(p, mode, *a, **k):
+            if os.path.normcase(os.path.abspath(p)) == os.path.normcase(directory) and mode == os.W_OK:
+                return False
+            return real(p, mode, *a, **k)
+        with mock.patch.object(store.os, "access", access):
+            self.assertDegradedNaming("is not writable")
+        with mock.patch.object(store.os, "access", side_effect=OSError(5, "I/O error")):
+            self.assertDegradedNaming("cannot be inspected")
+
+    def test_a_store_too_deep_for_windows_paths_degrades(self):
+        self.write_store(_record("r1", path=SINK))
+        longest = os.path.abspath(self.path + ".quarantine.lock.break")
+        with mock.patch.object(store.os, "name", "nt"), \
+                mock.patch.object(store, "WINDOWS_MAX_PATH_CHARS", len(longest) - 1):
+            self.assertDegradedNaming("too deep")
+        with mock.patch.object(store.os, "name", "nt"), \
+                mock.patch.object(store, "WINDOWS_MAX_PATH_CHARS", len(longest)):
+            self.assertTrue(store.load(self.path, repo_root=self.repo).ok)
+
+    def test_a_path_too_long_to_inspect_is_not_absent(self):
+        self.write_store(_record("r1", path=SINK))
+        exc = OSError(None, "path too long", None, 206) if os.name == "nt" else None
+        if not isinstance(exc, FileNotFoundError):
+            self.skipTest("Windows reports a too-long path as FileNotFoundError; not this platform")
+        real = os.lstat
+
+        def lstat(p, *a, **k):
+            if os.path.normcase(os.fspath(p)) == os.path.normcase(self.breakers[1]):
+                raise exc
+            return real(p, *a, **k)
+        with mock.patch.object(store.os, "lstat", lstat):
+            self.assertDegradedNaming("too long")
 
 
 class DependencyCoverageIsLinear(unittest.TestCase):

@@ -280,6 +280,10 @@ def build_request(inp: AllowedInput) -> JevRequest:
     }
     if by_sensitivity is not None:
         state["deterministic_floor"]["review_budget_caller_adjusted_by_sensitivity"] = by_sensitivity
+        # [second B4 cycle, after its independent review] The validator's legal range follows the declared
+        # sensitivity as well, so it is stated per sensitivity too; otherwise the two instructions could conflict.
+        state["deterministic_floor"]["review_budget_legal_range_by_sensitivity"] = {
+            s: list(budget_mod.legal_range("TARGETED", s)) for s in by_sensitivity}
     if inp.diff_summary:
         state["diff_summary"] = inp.diff_summary
     if inp.change_summary:
@@ -332,9 +336,10 @@ def build_request(inp: AllowedInput) -> JevRequest:
             "concluded `deterministic_floor.review_budget_caller_adjusted`. The answer must not be lower than "
             "that conclusion; choosing a higher level is always allowed."
             + (" If you choose a higher sensitivity than `deterministic_floor.sensitivity_required`, the minimum "
-               "rises with it: the answer must not be lower than the level "
-               "`deterministic_floor.review_budget_caller_adjusted_by_sensitivity` gives for the sensitivity you "
-               "choose." if inp.review_mode == "TARGETED" else "")
+               "rises with it, and so does the legal range: for the sensitivity you choose, the answer must not be "
+               "lower than the level `deterministic_floor.review_budget_caller_adjusted_by_sensitivity` gives and "
+               "must lie within the range `deterministic_floor.review_budget_legal_range_by_sensitivity` gives."
+               if inp.review_mode == "TARGETED" else "")
         ),
         "criteria": {level: _LEVEL_DESCRIPTIONS[level] for level in budget_mod.LEVELS},
     }

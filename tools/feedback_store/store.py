@@ -97,6 +97,10 @@ LOCK_STALE_SECONDS = 30.0
 # LOCK_STALE_SECONDS, so a writer that passes the check cannot have its lock broken in the moment before it writes
 # unless it pauses for longer than this margin in that moment -- the remaining, disclosed heuristic.
 LOCK_OWNERSHIP_MARGIN_SECONDS = 10.0
+# [ADDED, second B4 cycle] load()'s lock-path check (`_blocking_lock_path`): a lock file dated more than this far in
+# the future never ages out; and the longest path a write needs must fit Windows' classic path limit.
+LOCK_CLOCK_TOLERANCE_SECONDS = 2.0
+WINDOWS_MAX_PATH_CHARS = 259
 _RELEASE_RETRY_ATTEMPTS = 5
 _RELEASE_RETRY_DELAY_SECONDS = 0.05
 
@@ -518,9 +522,9 @@ def load(path: str, *, repo_root: str) -> LoadResult:
         return LoadResult(
             store=None, ok=False, degraded=True,
             reason=(
-                f"the lock path {lock!r} {why}: a writer may be unable to take this lock, so a contradicted record "
-                "could be neither marked STALE nor quarantined. No record may be reused while it is there; a "
-                "person removes it by hand after checking no writer is running."
+                f"the path {lock!r} {why}: a writer may be unable to take the store's locks, so a contradicted "
+                "record could be neither marked STALE nor quarantined. No record may be reused until a person has "
+                "fixed it by hand, after checking that no writer is running."
             ),
         )
     return _load_unchecked(path, repo_root=repo_root)
@@ -551,13 +555,36 @@ def _blocking_lock_path(path: str, *, repo_root: str):
       created with `O_EXCL` nor removed as a stale lock. A regular-file lock is an ordinary lock: a writer at work,
       or a stale lock that the breaker removes once it is older than LOCK_STALE_SECONDS.
     - Any path whose kind cannot be established: an exception while resolving or inspecting it counts as blocking
-      (fail closed). Only "it does not exist" (FileNotFoundError) counts as absent.
+      (fail closed). Only "it does not exist" (FileNotFoundError) counts as absent; Windows' "path too long"
+      (winerror 206), which it also reports as FileNotFoundError, does not.
+    [ADDED, second B4 cycle, after its independent review] A regular-file lock blocks too when it cannot age out or
+    cannot be removed:
+    - its modification time lies in the future (beyond LOCK_CLOCK_TOLERANCE_SECONDS): its age stays negative, so it
+      never becomes stale (for example a file extracted from an archive of a commit dated in the future);
+    - it carries the Windows read-only attribute: the breaker's `os.remove` fails, so it is never broken.
+    And the store as a whole blocks when its directory exists but is not writable (`os.access`; for example a
+    `0555` directory from a tar file on POSIX): no lock, temporary file or quarantine marker can be created there;
+    or, on Windows, when the longest path a write needs (`<path>.quarantine.lock.break`) exceeds the 259-character
+    limit, so every write fails while the store itself is still readable. That last rule also degrades a store
+    whose system has long paths enabled: the fail-closed direction, disclosed.
     Nothing here removes or trusts an existing marker: removing one stays a person's decision."""
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        if os.path.isdir(directory) and not os.access(directory, os.W_OK):
+            return directory, "is not writable: no lock, temporary file or quarantine marker can be created in it"
+    except Exception as exc:  # noqa: BLE001 -- fail closed
+        return directory, f"cannot be inspected ({type(exc).__name__})"
+    longest = os.path.abspath(_breaker_path_for(_lock_path_for(_quarantine_path_for(path))))
+    if os.name == "nt" and len(longest) > WINDOWS_MAX_PATH_CHARS:
+        return path, (f"is too deep: a write needs {len(longest)}-character paths, over the Windows limit of "
+                      f"{WINDOWS_MAX_PATH_CHARS}")
     for lock, is_breaker in _lock_paths_for(path):
         try:
             _resolve_safe(lock, repo_root)
             info = os.lstat(lock)
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            if getattr(exc, "winerror", None) == 206:
+                return lock, "cannot be inspected (the path is too long)"
             continue
         except NotADirectoryError:
             # POSIX: a parent of the path is not a directory (for example `.security` is a regular file).
@@ -568,6 +595,10 @@ def _blocking_lock_path(path: str, *, repo_root: str):
             return lock, "exists (a stale-lock breaker marker, which is never removed automatically)"
         if not stat.S_ISREG(info.st_mode):
             return lock, "exists and is not a regular file"
+        if info.st_mtime > time.time() + LOCK_CLOCK_TOLERANCE_SECONDS:
+            return lock, "has a modification time in the future, so it never becomes stale"
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_READONLY:
+            return lock, "is read-only, so a stale lock cannot be removed"
     return None
 
 

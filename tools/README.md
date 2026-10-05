@@ -287,10 +287,13 @@ record matching a real vulnerability), so reuse needs a trust model in
 which a record's origin can be verified first. The package and its
 checks (`eligibility._evaluate_reuse_conditions()`) are kept, with their
 tests, for that future design. Since the B4 security review, `load()`
-also reports a store degraded while a lock path (`<store>.lock`,
-`<store>.quarantine.lock`, or either's `.break` marker) exists and is not
-a regular file: no writer could then mark a contradicted record STALE or
-quarantine the store.
+also reports a store degraded whenever a writer could be stopped for
+good, so that no writer could mark a contradicted record STALE or
+quarantine the store: any `.break` marker next to `<store>.lock` or
+`<store>.quarantine.lock`, whatever it is; either lock if it is not a
+regular file, is dated in the future or is read-only; a store directory
+that is not writable; on Windows, a store too deep for the 259-character
+path limit; and any of these paths that cannot be inspected.
 
 `tools/feedback_store/` is a second, standard-library-only Python 3
 package, deliberately separate from `tools/context_manifest/` (it has
