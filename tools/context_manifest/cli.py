@@ -35,10 +35,17 @@ same shape:
         `manifest: <json>` line carries the exception's manifest, built by
         produce_manifest() from the same file texts and validated. If it
         cannot be built or validated, the result is MANUAL_CHECK instead.
+        [V4 final, revision 17] Before that last line, the whole text of
+        each play the manifest selects, from this kit, in the manifest's
+        domain order: a `play: <path> sha256=<hex> lines=<n>` line, then
+        the text between `=== BEGIN PLAY <path> ===` and
+        `=== END PLAY <path> ===`. If a play cannot be delivered whole,
+        the result is MANUAL_CHECK instead. Output is UTF-8.
     2   MANUAL_CHECK -- the gate could not decide (a file unreadable, no
         files given, or the check failed); do the manual check instead.
-Only exit 0 permits the NONE stop. It prints no file contents. Each
-`unread: <path>: <why>` line names a given file the gate could not read.
+Only exit 0 permits the NONE stop. It prints no content of the files under
+review. Each `unread: <path>: <why>` line names a given file the gate
+could not read. STOP_NONE and MANUAL_CHECK print no play.
 
 `manifest` ([V4 release hardening]) is the supported way to build a
 review's Context Manifest (skills/security-review step 1). It calls
@@ -115,6 +122,20 @@ def _none_gate(args) -> int:
         if manifest is None:
             action = none_gate.MANUAL_CHECK
             reasons.append(f"a signal pair requires {', '.join(sorted(decision.domains))}, but {why}")
+    plays = None
+    if action == none_gate.TARGETED_EXCEPTION:
+        # [V4 final, revision 17] The exception delivers the whole text of the plays its manifest selects, from this
+        # kit. A play that cannot be delivered whole makes it MANUAL_CHECK: never a partial delivery.
+        plays, why = none_gate.exception_plays(manifest)
+        if plays is None:
+            action, manifest = none_gate.MANUAL_CHECK, None
+            reasons.append(f"a signal pair requires {', '.join(sorted(decision.domains))}, but {why}")
+        else:
+            # A play may hold non-ASCII text, which a Windows pipe's code page cannot always encode. A real text
+            # stream is switched to UTF-8; a test's in-memory stream holds the text as it is.
+            for stream in (sys.stdout, sys.stderr):
+                if hasattr(stream, "reconfigure"):
+                    stream.reconfigure(encoding="utf-8", errors="strict")
     print("NONE_GATE")
     if action == none_gate.TARGETED_EXCEPTION:
         print(f"{action} {' '.join(sorted(decision.domains))}")
@@ -124,6 +145,8 @@ def _none_gate(args) -> int:
         print(f"reason: {reason}")
     for item in decision.unread:
         print(f"unread: {item}")
+    for rel, text, sha, lines in plays or ():
+        print(none_gate.play_block(rel, text, sha, lines))
     if manifest is not None:
         print(f"manifest: {none_gate.manifest_line(manifest)}")
     return {none_gate.STOP_NONE: 0, none_gate.TARGETED_EXCEPTION: 1}.get(action, 2)

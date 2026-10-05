@@ -413,7 +413,7 @@ class IntegrationTests(unittest.TestCase):
 
     def _run(self, root, *files):
         return subprocess.run([sys.executable, "-B", "-c", self.SHIM, REPO, "none-gate", "--root", root, *files],
-                              capture_output=True, text=True, timeout=120,
+                              capture_output=True, text=True, encoding="utf-8", timeout=120,   # [V4 final] UTF-8 output
                               env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
 
     def test_exception_path_end_to_end(self):

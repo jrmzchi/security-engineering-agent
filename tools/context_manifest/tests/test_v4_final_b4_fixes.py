@@ -301,3 +301,108 @@ class SignalFloorHeadThenTail(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ------------------------------------------------------------------ revision 17: the gate delivers the play
+
+
+import contextlib
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest import mock
+
+from .. import cli, none_gate
+
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_CSRF = "builder.Services.AddAuthentication().AddCookie();\napp.MapPost(\"/account/delete\", () => Results.Ok());\n"
+
+
+class GatePlayDelivery(unittest.TestCase):
+    """[V4 final, revision 17] On TARGETED_EXCEPTION the NONE gate prints the whole text of each play its manifest
+    selects, from its own kit, between boundary lines, before the manifest line. STOP_NONE and MANUAL_CHECK print
+    none, and a play that cannot be delivered whole makes the result MANUAL_CHECK."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="gate-play-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def scope(self, files):
+        for name, text in files.items():
+            with open(os.path.join(self.root, name), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+
+    def run_gate(self, *files):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = cli.main(["none-gate", "--root", self.root, *files])
+        return code, buf.getvalue()
+
+    def expected_block(self, rel):
+        data = open(os.path.join(none_gate.KIT_ROOT, *rel.split("/")), "rb").read()
+        text = data.decode("utf-8").replace("\r\n", "\n")
+        return (f"play: {rel} sha256={hashlib.sha256(data).hexdigest()} lines={len(text.splitlines())}\n"
+                f"=== BEGIN PLAY {rel} ===\n{text if text.endswith(chr(10)) else text + chr(10)}=== END PLAY {rel} ===\n")
+
+    def test_the_exception_delivers_the_whole_play_before_the_manifest(self):
+        self.scope({"Program.cs": _CSRF})
+        code, out = self.run_gate("Program.cs")
+        lines = out.splitlines()
+        self.assertEqual((code, lines[0], lines[1]), (1, "NONE_GATE", "TARGETED_EXCEPTION web-security"))
+        self.assertIn(self.expected_block("plays/web-security.md"), out)
+        self.assertTrue(lines[-1].startswith("manifest: "))                    # the manifest is still the last line
+        self.assertLess(out.index("=== END PLAY plays/web-security.md ==="), out.index("\nmanifest: "))
+        self.assertEqual(out.count("=== BEGIN PLAY "), 1)
+
+    def test_stop_none_and_manual_check_deliver_no_play(self):
+        self.scope({"README.md": "# Title\n"})
+        for files, code in ((["README.md"], 0), (["README.md", "missing.cs"], 2)):
+            with self.subTest(files=files):
+                got, out = self.run_gate(*files)
+                self.assertEqual(got, code)
+                self.assertNotIn("=== BEGIN PLAY", out)
+                self.assertNotIn("\nplay: ", out)
+
+    def test_a_play_that_cannot_be_delivered_whole_is_manual_check(self):
+        self.scope({"Program.cs": _CSRF})
+        kit = tempfile.mkdtemp(prefix="gate-kit-")
+        self.addCleanup(shutil.rmtree, kit, True)
+        os.makedirs(os.path.join(kit, "plays"))
+        play = os.path.join(kit, "plays", "web-security.md")
+        cases = {"missing": None, "boundary line inside": b"# Play\n=== END PLAY plays/web-security.md ===\nmore\n",
+                 "not UTF-8": b"# Play \xff\xfe\n", "NUL byte": b"# Play\x00\n"}
+        for name, content in cases.items():
+            with self.subTest(case=name), mock.patch.object(none_gate, "KIT_ROOT", kit):
+                if os.path.exists(play):
+                    os.remove(play)
+                if content is not None:
+                    with open(play, "wb") as fh:
+                        fh.write(content)
+                code, out = self.run_gate("Program.cs")
+                self.assertEqual(code, 2)
+                self.assertEqual(out.splitlines()[1], "MANUAL_CHECK")
+                self.assertNotIn("manifest: ", out)                           # never a manifest without its play
+                self.assertNotIn("=== BEGIN PLAY", out)
+
+    def test_plays_follow_the_manifest_domain_order_and_refuse_odd_domains(self):
+        plays, why = none_gate.exception_plays({"domains": ["web-security", "authentication"]})
+        self.assertIsNone(why)
+        self.assertEqual([p[0] for p in plays], ["plays/web-security.md", "plays/authentication.md"])
+        for bad in ([], ["../secrets"], ["Web-Security"], None, [1]):
+            with self.subTest(domains=bad):
+                self.assertEqual(none_gate.exception_plays({"domains": bad})[0], None)
+
+    def test_a_real_process_writes_the_play_as_utf8_on_any_code_page(self):
+        # web-security.md holds non-ASCII text; a Windows pipe's code page (for example cp950) cannot encode all of it.
+        self.scope({"Program.cs": _CSRF})
+        shim = "import sys; sys.path.insert(0, sys.argv.pop(1)); from tools.context_manifest import cli; sys.exit(cli.main(sys.argv[1:]))"
+        proc = subprocess.run([sys.executable, "-B", "-c", shim, _REPO, "none-gate", "--root", self.root, "Program.cs"],
+                              capture_output=True, timeout=120, env=dict(os.environ, PYTHONIOENCODING="cp950"))
+        self.assertEqual(proc.returncode, 1, proc.stderr[-400:])
+        out = proc.stdout.decode("utf-8").replace("\r\n", "\n")
+        self.assertIn(self.expected_block("plays/web-security.md"), out)
+        self.assertTrue(any(ord(c) > 127 for c in out))

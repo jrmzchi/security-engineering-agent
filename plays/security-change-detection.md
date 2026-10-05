@@ -48,7 +48,16 @@ to `--root`, the repository under review.
   `manifest: <json>`. **Use that manifest for the review** -- its
   domains, budget and scanners. Do not write, edit or rebuild a manifest
   by hand. Each `unread:` line names a file the gate could not read: the
-  exception's report lists it as not covered.
+  exception's report lists it as not covered. **`[V4 final]`** Before
+  the manifest line, the gate prints the whole text of each play that
+  manifest selects, from the kit, between `=== BEGIN PLAY <path> ===`
+  and `=== END PLAY <path> ===` (after a `play: <path> sha256=…
+  lines=…` line). **Review the change against that whole play**, every
+  section of it, not a search result or the first part; if the output
+  you see is cut short, read the play file in full instead. The gate
+  only puts the full text in front of you: that delivery does not mean
+  the play has been read, understood or applied, which remains the
+  review's own work.
 - If the gate reports that a signal pair requires a domain but the
   exception's manifest could not be built or validated (exit 2
   `MANUAL_CHECK` with that reason): do not stop at NONE, and do not write

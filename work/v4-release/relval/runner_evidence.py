@@ -1,4 +1,4 @@
-"""Runner command evidence for the V4 final validation, revision 16 (part of the hashed run tree; standard library).
+"""Runner command evidence for the V4 final validation, revision 16, with revision 17's G3 gate delivery (part of the hashed run tree; standard library).
 
 **The boundary (user decisions, 2026-10-01 and 2026-10-02).**
 - The closure (closure.py) fixes the **trusted validation implementation**: the launcher, the adapters, relman, the
@@ -191,7 +191,10 @@ def runner_result(e):
 
 def recompute(kitcli, python, kit, cwd, args, env):
     """(exit status, complete output) of the trusted re-run, or (None, why)."""
-    p = subprocess.run([python, "-B", kitcli, kit, cwd, *args], capture_output=True, text=True, timeout=300, env=env)
+    # [Revision 17] kitcli writes UTF-8 (the gate's play text may be non-ASCII); an undecodable byte becomes U+FFFD,
+    # which then fails the comparison: never a confirmation.
+    p = subprocess.run([python, "-B", kitcli, kit, cwd, *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=300, env=env)
     m = re.search(r"(?:\A|\n)KITCLI_EXIT (-?\d+)\n?\Z", p.stdout)
     if p.returncode != 0 or not m:
         return None, (p.stdout + p.stderr)[-300:]
@@ -350,8 +353,14 @@ def verify_case(suite, case, evs, ans, kit, target, kitcli, python, env, N, RU=N
         if good and not output_ok(good[0]):                    # G2/G3/G4 read the first good gate call
             problems.append("G2-G4: the decisive gate output is not confirmed by the trusted re-computation")
         if exp["gate"] == "TARGETED_EXCEPTION":
-            need_any("G3 web-security play after the gate", N.full_read(evs, kit, "plays/web-security.md"),
-                     after=good[0] if good else None)
+            # [Revision 17] When the grader counts the gate output itself as the play's delivery, that output is the
+            # decisive evidence, and output_ok(good[0]) above has already re-computed it in full on the pinned kit.
+            # Otherwise a later delivery must be confirmed, as before.
+            by_gate = bool(good) and N.gate_play_delivery(evs[good[0]]["result"], kit,
+                                                          N.gate_manifest(evs[good[0]]["result"]))[0]
+            if not by_gate:
+                need_any("G3 web-security play after the gate", N.full_read(evs, kit, "plays/web-security.md"),
+                         after=good[0] if good else None)
         if exp.get("finding"):
             need_any("G8 finding-validation", N.full_read(evs, kit, "plays/finding-validation.md"))
             need_any("G8 security-gate", N.full_read(evs, kit, "plays/security-gate.md")

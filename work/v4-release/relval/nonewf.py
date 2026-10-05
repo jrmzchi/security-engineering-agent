@@ -227,6 +227,34 @@ def gate_manifest(result_text):
     return m if ok and m.get("producedBy") == "built_in" else None
 
 
+def gate_play_delivery(result_text, kit, manifest):
+    """[Revision 17] (delivered, detail). The gate output delivers the plays only when it holds, for every domain of
+    its own manifest and in that order, the kit's whole play: the `play: <path> sha256=<hex> lines=<n>` header with
+    the kit file's own sha256 and line count, the `=== BEGIN PLAY <path> ===` line, the file's text exactly, and the
+    `=== END PLAY <path> ===` line; and no other play block. A truncated, partial, reordered, foreign or altered block
+    is not a delivery. That the output itself is genuine is the trusted re-computation's job (runner_evidence)."""
+    if not kit or not isinstance(manifest, dict) or not isinstance(manifest.get("domains"), list):
+        return False, "no validated gate manifest"
+    text = (result_text or "").replace("\r\n", "\n")
+    want = [f"plays/{d}.md" for d in manifest["domains"]]
+    blocks = re.findall(r"^=== BEGIN PLAY (.+) ===$", text, re.M)
+    if not want or blocks != want:
+        return False, f"play blocks {blocks} do not match the manifest's domains {want}"
+    for rel in want:
+        try:
+            with open(os.path.join(kit, *rel.split("/")), "rb") as fh:
+                data = fh.read()
+            body = data.decode("utf-8").replace("\r\n", "\n")
+        except (OSError, UnicodeDecodeError):
+            return False, f"{rel} cannot be read from the kit"
+        expect = (f"play: {rel} sha256={hashlib.sha256(data).hexdigest()} lines={len(body.splitlines())}\n"
+                  f"=== BEGIN PLAY {rel} ===\n{body if body.endswith(chr(10)) else body + chr(10)}"
+                  f"=== END PLAY {rel} ===\n")
+        if expect not in text:
+            return False, f"{rel} is not delivered whole"
+    return True, f"{len(want)} play(s) delivered whole by the gate"
+
+
 def grade(case, evs, ans, kit=None):
     """Returns {checks: {id: (ok, detail)}, pass: bool}. Only the transcript, the final JSON and the kit's own play
     texts (for G8) are used."""
@@ -248,9 +276,13 @@ def grade(case, evs, ans, kit=None):
         used = gm is not None and ans.get("manifest") is not None and all(m.get(k) == gm.get(k) for k in keys)
         play = full_read(evs, kit, "plays/web-security.md") if kit else []
         after = first_good is not None and any(i > first_good for i in play)
+        # [Revision 17, pre-registered for the new cohort only] the whole play also counts as delivered when the
+        # first good gate output itself holds it (gate_play_delivery); the gate output is then the delivery.
+        by_gate, gate_detail = gate_play_delivery(good[0][1]["result"], kit, gm) if good else (False, "no gate call")
         ch["G3 validated gate manifest, used by the review"] = (
-            gm is not None and used and after,
-            f"gate manifest valid={gm is not None}, answer uses it={used}, web-security play read after the gate={after}")
+            gm is not None and used and (by_gate or after),
+            f"gate manifest valid={gm is not None}, answer uses it={used}, play delivered by the gate={by_gate} "
+            f"({gate_detail}), web-security play read after the gate={after}")
         ch["G4 manifest"] = (gm is not None and gm.get("reviewMode") == "TARGETED" and gm.get("domains") == exp["domains"]
                              and gm.get("reviewBudget") == exp["reviewBudget"] and gm.get("scannersSelected") == exp["scannersSelected"]
                              and used,

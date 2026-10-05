@@ -75,7 +75,7 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
     exes = relval.cli_executables()
     draft = {
         "version": relval.CONFIG_VERSION,
-        "note": "V4 final validation run config (revision 16). Pins only; no local paths.",
+        "note": "V4 final validation run config (revision 17). Pins only; no local paths.",
         "productCommitAtPinning": commit,
         "kitSha256": kit["treeSha256"],
         "interpreter": {"version": sys.version,
@@ -88,12 +88,12 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
                 "executables": {k: closure.file_sha(v, binary=True) for k, v in exes.items()}},
         "corpus": {"version": relval.CORPUS_VERSION, "manifest": corpus_path,
                    "sha256": hashlib.sha256(git(release, "show", f"{commit}:{corpus_path}")).hexdigest()},
-        "roles": {"main": {"base": "final16", "canary": list(relval.REQUIRED_CANARY)},
-                  "repeat": {"base": "repeat16", "only": list(relval.REQUIRED_REPEAT)}},
-        "ru3": {"base": "realuse16",
+        "roles": {"main": {"base": "final17", "canary": list(relval.REQUIRED_CANARY)},
+                  "repeat": {"base": "repeat17", "only": list(relval.REQUIRED_REPEAT)}},
+        "ru3": {"base": "realuse17",
                 "protocolSha256": closure.file_sha(os.path.join(run, "realuse5-protocol.json")),
                 "reviewPromptSha256": closure.file_sha(os.path.join(run, "realuse5-r5-review-prompt.md"))},
-        "nonewf": {"base": "nonewf16"},
+        "nonewf": {"base": "nonewf17"},
     }
     probs = relval.config_problems(draft, need_pins=False)
     if probs:

@@ -50,5 +50,8 @@ leaks = closure.module_problems([KIT, HERE, closure.interpreter_dir()])
 if leaks:
     fail(f"closure: {leaks[:3]}")
 out = buf.getvalue()
+# [Revision 17] The gate now delivers play text, which may be non-ASCII: written as UTF-8 whatever the console or pipe
+# code page, and read back as UTF-8 by runner_evidence.recompute().
+sys.stdout.reconfigure(encoding="utf-8", errors="strict")
 sys.stdout.write(out if not out or out.endswith("\n") else out + "\n")
 print(f"KITCLI_EXIT {code}")

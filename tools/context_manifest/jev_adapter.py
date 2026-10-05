@@ -330,11 +330,11 @@ def build_request(inp: AllowedInput) -> JevRequest:
     questions["review_budget"] = {
         "type": "choice",
         "instructions": (
-            "How much review effort does this change justify? The answer must lie within "
-            "`deterministic_floor.review_budget_legal_range`; the starting point is "
+            "How much review effort does this change justify? For `deterministic_floor.sensitivity_required`, the "
+            "answer must lie within `deterministic_floor.review_budget_legal_range`; the starting point is "
             "`deterministic_floor.review_budget_starting_point`, and the caller's own Factors analysis already "
             "concluded `deterministic_floor.review_budget_caller_adjusted`. The answer must not be lower than "
-            "that conclusion; choosing a higher level is always allowed."
+            "that conclusion; a higher level within the legal range is always allowed."
             + (" If you choose a higher sensitivity than `deterministic_floor.sensitivity_required`, the minimum "
                "rises with it, and so does the legal range: for the sensitivity you choose, the answer must not be "
                "lower than the level `deterministic_floor.review_budget_caller_adjusted_by_sensitivity` gives and "

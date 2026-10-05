@@ -696,8 +696,14 @@ class AtomicWriteAndConcurrencyTests(TempRepoTestCase):
         s2 = dict(store.empty_store(), **s2)
         path1 = os.path.join(self.security_dir, "f1.json")
         path2 = os.path.join(self.security_dir, "f2.json")
-        store.write(path1, s1, repo_root=self.repo_root, expected_on_disk_hash=None, git_commit=None)
-        store.write(path2, s2, repo_root=self.repo_root, expected_on_disk_hash=None, git_commit=None)
+        # [CORRECTED, V4 final revision 17] write() stamps `updated` with the current second, so two writes on either
+        # side of a second boundary differed for that reason alone: the suite's intermittent failure, first named
+        # in the revision-17 mutation baseline and reproduced deterministically with a mocked clock. One fixed clock
+        # for both writes; the assertion (only key order differs, so the bytes must not) is unchanged.
+        fixed = time.gmtime(1_790_000_000)
+        with unittest.mock.patch.object(store.time, "gmtime", return_value=fixed):
+            store.write(path1, s1, repo_root=self.repo_root, expected_on_disk_hash=None, git_commit=None)
+            store.write(path2, s2, repo_root=self.repo_root, expected_on_disk_hash=None, git_commit=None)
         with open(path1, encoding="utf-8") as f:
             c1 = f.read()
         with open(path2, encoding="utf-8") as f:

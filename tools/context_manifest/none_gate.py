@@ -31,7 +31,10 @@ What it does not guarantee: that the agent calls it. The workflow is Markdown th
 require the gate before every NONE stop and give a manual check for when it cannot run, but nothing in code can force
 an agent that skips both. This is a disclosed limit, not a mechanical guarantee.
 
-Nothing here prints or stores file contents. Reasons name files by the path the caller gave.
+Nothing here prints or stores the contents of the files under review. Reasons name files by the path the caller
+gave. [V4 final, revision 17] On the exception path the CLI prints the whole text of each play the manifest selects,
+read from this kit (`exception_plays`), so the review has the full play in front of it. That delivery does not show
+that the agent read, understood or followed the play.
 """
 
 from __future__ import annotations
@@ -200,6 +203,58 @@ def exception_manifest(decision: NoneGateDecision, target_files: Iterable[str]):
     if problems:
         return None, "the manifest " + "; ".join(problems)
     return m, None
+
+
+KIT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PLAY_BEGIN = "=== BEGIN PLAY {rel} ==="
+PLAY_END = "=== END PLAY {rel} ==="
+
+
+def play_path(domain: str) -> str:
+    """The kit-relative path of a domain's play."""
+    return f"plays/{domain}.md"
+
+
+def exception_plays(manifest):
+    """The whole text of every play the exception's manifest selects, from this kit. [V4 final, revision 17]
+
+    Returns ([(path, text, sha256, lines)], None), in the manifest's own `domains` order, or (None, why). The text is
+    the file exactly (CRLF read as LF), from the kit this module belongs to: never the working directory, never the
+    repository under review. A play that cannot be read as plain UTF-8, or that holds one of its block's own
+    boundary lines, cannot be delivered unambiguously; the caller then reports MANUAL_CHECK, never a partial
+    delivery. `sha256` is of the file's bytes."""
+    import hashlib
+    out = []
+    domains = manifest.get("domains") if isinstance(manifest, dict) else None
+    if not isinstance(domains, list) or not domains or not all(
+            isinstance(d, str) and re.fullmatch(r"[a-z][a-z-]*", d) for d in domains):
+        return None, "the manifest selects no domain"
+    for d in domains:
+        rel = play_path(d)
+        full = os.path.join(KIT_ROOT, *rel.split("/"))
+        try:
+            with open(full, "rb") as fh:
+                data = fh.read()
+        except OSError as exc:
+            return None, f"the play {rel} cannot be read from the kit ({type(exc).__name__})"
+        why = plain_utf8_problem(data)
+        if why is not None:
+            return None, f"the play {rel} is {why}"
+        text = data.decode("utf-8").replace("\r\n", "\n")
+        lines = text.split("\n")
+        if PLAY_BEGIN.format(rel=rel) in lines or PLAY_END.format(rel=rel) in lines:
+            return None, f"the play {rel} contains its own boundary line"
+        out.append((rel, text, hashlib.sha256(data).hexdigest(), len(text.splitlines())))
+    return out, None
+
+
+def play_block(rel: str, text: str, sha256: str, lines: int) -> str:
+    """One delivered play, as the CLI prints it: a `play:` header naming the path, the file's sha256 and its line
+    count, then the whole text between a BEGIN and an END line. The text keeps its own lines; one newline is added
+    only when the file does not end with one."""
+    body = text if text.endswith("\n") else text + "\n"
+    return (f"play: {rel} sha256={sha256} lines={lines}\n{PLAY_BEGIN.format(rel=rel)}\n{body}"
+            f"{PLAY_END.format(rel=rel)}")
 
 
 def manifest_line(manifest) -> str:

@@ -66,7 +66,9 @@ NONE     -> stop here. No design, no review, no scanner, no summary.
             with STOP_NONE stops here; exit 1 with TARGETED_EXCEPTION
             takes the exception, reviewed with the validated manifest
             the gate prints (never a hand-written one); anything else
-            means the manual check.
+            means the manual check. [V4 final] The gate also prints
+            the whole text of the domain's play from the kit: review
+            against all of it (its delivery is not proof it was read).
             The
             exception runs the manifest's scanners for that domain
             only (an unavailable one goes to coverageGaps), validates

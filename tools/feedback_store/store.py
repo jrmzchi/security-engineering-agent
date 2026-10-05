@@ -101,6 +101,9 @@ LOCK_OWNERSHIP_MARGIN_SECONDS = 10.0
 # the future never ages out; and the longest path a write needs must fit Windows' classic path limit.
 LOCK_CLOCK_TOLERANCE_SECONDS = 2.0
 WINDOWS_MAX_PATH_CHARS = 259
+# The length of a lock's ownership token, `secrets.token_hex(16)` in `_acquire_lock`; `_release_lock` renames a lock
+# to `<lock>.release-<token>`, the longest path a write uses.
+_LOCK_TOKEN_HEX_DIGITS = 32
 _RELEASE_RETRY_ATTEMPTS = 5
 _RELEASE_RETRY_DELAY_SECONDS = 0.05
 
@@ -564,9 +567,12 @@ def _blocking_lock_path(path: str, *, repo_root: str):
     - it carries the Windows read-only attribute: the breaker's `os.remove` fails, so it is never broken.
     And the store as a whole blocks when its directory exists but is not writable (`os.access`; for example a
     `0555` directory from a tar file on POSIX): no lock, temporary file or quarantine marker can be created there;
-    or, on Windows, when the longest path a write needs (`<path>.quarantine.lock.break`) exceeds the 259-character
-    limit, so every write fails while the store itself is still readable. That last rule also degrades a store
-    whose system has long paths enabled: the fail-closed direction, disclosed.
+    or, on Windows, when the longest path a write uses exceeds the 259-character limit, so writes fail or leave
+    locks behind while the store itself is still readable. That path is `_release_lock`'s rename of the quarantine
+    lock, `<path>.quarantine.lock.release-<token>` with a 32-hex-digit token (`secrets.token_hex(16)`).
+    [CORRECTED, revision 17: the first version measured `<path>.quarantine.lock.break`, 35 characters shorter, so a
+    store 214-237 characters deep loaded as usable while each release failed and left its lock for 30 s.] That rule
+    also degrades a store whose system has long paths enabled: the fail-closed direction, disclosed.
     Nothing here removes or trusts an existing marker: removing one stays a person's decision."""
     directory = os.path.dirname(os.path.abspath(path))
     try:
@@ -574,7 +580,7 @@ def _blocking_lock_path(path: str, *, repo_root: str):
             return directory, "is not writable: no lock, temporary file or quarantine marker can be created in it"
     except Exception as exc:  # noqa: BLE001 -- fail closed
         return directory, f"cannot be inspected ({type(exc).__name__})"
-    longest = os.path.abspath(_breaker_path_for(_lock_path_for(_quarantine_path_for(path))))
+    longest = os.path.abspath(f"{_lock_path_for(_quarantine_path_for(path))}.release-{'0' * _LOCK_TOKEN_HEX_DIGITS}")
     if os.name == "nt" and len(longest) > WINDOWS_MAX_PATH_CHARS:
         return path, (f"is too deep: a write needs {len(longest)}-character paths, over the Windows limit of "
                       f"{WINDOWS_MAX_PATH_CHARS}")

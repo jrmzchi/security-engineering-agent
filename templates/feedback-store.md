@@ -18,9 +18,14 @@ future design that must first define and verify a trust model for who
 wrote a record (see `plays/finding-validation.md`). Everything below
 about reuse, staleness and quarantine describes that retained format and
 code, not what a review of this release does. The store code also loads
-a store as degraded while any lock path is unusable: a `<store>.lock` or
-`<store>.quarantine.lock` that is not a regular file, any `.break`
-marker next to either, or a path that cannot be inspected.
+a store as degraded whenever a writer could be stopped for good: any
+`.break` marker next to `<store>.lock` or `<store>.quarantine.lock`,
+whatever it is; either lock if it is not a regular file, is dated in the
+future or is read-only; a store directory that is not writable (checked
+on POSIX: on Windows, `os.access` reports every directory writable); on
+Windows, a store too deep for the 259-character path limit (this also
+degrades a store on a system with long paths enabled); and any of these
+paths that cannot be inspected. `tools/README.md` gives the same list.
 
 `[V4 release]` A sibling `.security/feedback.json.quarantine` file means a
 record that a fresh validation contradicted could not be durably marked

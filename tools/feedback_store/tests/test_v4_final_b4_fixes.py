@@ -371,7 +371,14 @@ class LocksThatNeverAgeOut(_LockRepo):
 
     def test_a_store_too_deep_for_windows_paths_degrades(self):
         self.write_store(_record("r1", path=SINK))
-        longest = os.path.abspath(self.path + ".quarantine.lock.break")
+        # [revision 17] The longest path a write uses is the release rename of the quarantine lock, with the real
+        # token length: an acquired lock's token is measured, not assumed.
+        lock = store._acquire_lock(self.path + ".quarantine")
+        token = lock.token
+        store._release_lock(lock)
+        self.assertEqual(len(token), store._LOCK_TOKEN_HEX_DIGITS)
+        longest = os.path.abspath(f"{self.path}.quarantine.lock.release-{token}")
+        self.assertGreater(len(longest), len(os.path.abspath(self.path + ".quarantine.lock.break")))
         with mock.patch.object(store.os, "name", "nt"), \
                 mock.patch.object(store, "WINDOWS_MAX_PATH_CHARS", len(longest) - 1):
             self.assertDegradedNaming("too deep")

@@ -143,7 +143,7 @@ class ConfigShape(unittest.TestCase):
         c = unit_config(); del c["nonewf"]["casesSha256"]; bad.append(c)
         c = unit_config(); c["nonewf"]["targetDigests"] = {}; bad.append(c)
         c = unit_config(); del c["ru3"]["targetDigests"]; bad.append(c)
-        for name in ("tools", "closure", "relman", "caseval", "Pins16", "kit"):
+        for name in ("tools", "closure", "relman", "caseval", L.PINS_BASES["cases"].capitalize(), "kit"):
             c = unit_config(); c["roles"]["main"]["base"] = name; bad.append(c)
         for i, cfg in enumerate(bad):
             with self.subTest(i=i):
@@ -542,6 +542,8 @@ class RunnerEvidenceRecompute(unittest.TestCase):
                             os.path.join(self.kit, "tools", pkg), ignore=shutil.ignore_patterns("tests", "__pycache__"))
         shutil.copyfile(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "tools", "secret_heuristic.py"),
                         os.path.join(self.kit, "tools", "secret_heuristic.py"))
+        # [revision 17] the gate's exception delivers the selected play from its kit, so the kit holds the plays
+        shutil.copytree(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "plays"), os.path.join(self.kit, "plays"))
         self.target = os.path.join(self.d, "target")
         os.makedirs(self.target)
         with open(os.path.join(self.target, "Program.cs"), "w") as fh:
@@ -656,7 +658,10 @@ class RunnerEvidenceRecompute(unittest.TestCase):
         N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
                                   full_read=lambda evs, kit, rel: [
                                       i for i, e in enumerate(evs) if e["name"] == "Read"
-                                      and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)])
+                                      and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)],
+                                  # [revision 17] these tests keep the later-read path: the gate is not the delivery
+                                  gate_manifest=lambda result: None,
+                                  gate_play_delivery=lambda result, kit, manifest: (False, "stand-in"))
         return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable,
                               self.env, N)
 
@@ -1468,6 +1473,151 @@ class RelmanProcess(unittest.TestCase):
             out = self.relman(python=other)
             self.assertIsNone(out["manifest"])
             self.assertIn("isolated interpreter", out["problems"][0])
+
+
+def _import_nonewf(kit_sha):
+    """The pinned nonewf.py adapter itself (its grader and gate_play_delivery), imported with stand-in locators."""
+    import importlib.util
+    from unittest import mock
+    env = {"RELVAL_PLAN_REPO": os.environ["RELVAL_TEST_PLANNING"], "RELVAL_RELEASE_REPO": os.environ["RELVAL_TEST_PRODUCT"],
+           "RELVAL_PRODUCT_COMMIT": "HEAD", "RELVAL_SESSION_ID": "s", "RELVAL_SESSION_CWD": tempfile.gettempdir(),
+           "NONEWF_KIT_SHA256": kit_sha, "NONEWF_BASE": "t17-nonewf-unused"}
+    with mock.patch.dict(os.environ, env):
+        spec = importlib.util.spec_from_file_location("nonewf_r17_under_test", os.path.join(HERE, "nonewf.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    return mod
+
+
+@unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT") and os.environ.get("RELVAL_TEST_PLANNING"),
+                     "needs the embedded interpreter, RELVAL_TEST_PRODUCT and RELVAL_TEST_PLANNING")
+class Revision17PlayDelivery(unittest.TestCase):
+    """[Revision 17] G3: the play counts as delivered when the first good gate output, confirmed by the trusted
+    re-computation, holds the kit's whole play; otherwise a later whole read is needed, as before. Normal, partial,
+    truncated, wrong-play, wrong-order and forged outputs."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="t17pd-")
+        run_dir = os.path.join(self.d, "run")
+        os.makedirs(run_dir)
+        for n in ("closure.py", "kitcli.py"):
+            shutil.copyfile(os.path.join(HERE, n), os.path.join(run_dir, n))
+        self.kit = os.path.join(run_dir, "b1", "kit")
+        prod = os.environ["RELVAL_TEST_PRODUCT"]
+        for pkg in ("context_manifest", "feedback_store"):
+            shutil.copytree(os.path.join(prod, "tools", pkg), os.path.join(self.kit, "tools", pkg),
+                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        shutil.copyfile(os.path.join(prod, "tools", "secret_heuristic.py"),
+                        os.path.join(self.kit, "tools", "secret_heuristic.py"))
+        shutil.copytree(os.path.join(prod, "plays"), os.path.join(self.kit, "plays"))
+        self.target = os.path.join(self.d, "target")
+        os.makedirs(self.target)
+        with open(os.path.join(self.target, "Program.cs"), "w") as fh:
+            fh.write('builder.Services.AddAuthentication().AddCookie();\napp.MapPost("/x", () => 1);\n')
+        self.env = dict(os.environ, RELVAL_KIT_SHA256=closure.kit_tree_sha256(self.kit))
+        self.kitcli = os.path.join(run_dir, "kitcli.py")
+        self.cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
+        self.code, self.out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+                                           ["none-gate", "--root", self.target, "Program.cs"], self.env)
+        self.N = _import_nonewf(self.env["RELVAL_KIT_SHA256"])
+        self.gm = self.N.gate_manifest(self.out)
+        with open(os.path.join(self.kit, "plays", "web-security.md"), encoding="utf-8") as fh:
+            self.play = fh.read().replace("\r\n", "\n")
+
+    def tearDown(self):
+        rmtree(self.d)
+
+    def delivered(self, out, manifest=None):
+        return self.N.gate_play_delivery(out, _n(self.kit), self.gm if manifest is None else manifest)[0]
+
+    def test_the_genuine_gate_output_delivers_the_play(self):
+        self.assertEqual(self.code, 1)
+        self.assertIsNotNone(self.gm)
+        self.assertTrue(any(ord(c) > 127 for c in self.out))             # the play's non-ASCII text survived UTF-8
+        self.assertTrue(self.delivered(self.out))
+        self.assertTrue(self.delivered("Exit code 1\n" + self.out.replace("\n", "\r\n")))   # as a transcript holds it
+
+    def test_partial_truncated_wrong_play_wrong_order_and_altered_outputs_do_not(self):
+        lines = self.play.splitlines()
+        block_end = "=== END PLAY plays/web-security.md ==="
+        cases = {
+            "partial (first 80 lines)": self.out.replace(self.play, "\n".join(lines[:80]) + "\n"),
+            "truncated before the end line": self.out[:self.out.index(block_end)],
+            "a line dropped": self.out.replace(lines[40] + "\n", "", 1),
+            "a line changed": self.out.replace(lines[40], lines[40] + " (edited)", 1),
+            "lines reordered": self.out.replace(lines[40] + "\n" + lines[41], lines[41] + "\n" + lines[40], 1),
+            "header sha changed": re.sub(r"sha256=[0-9a-f]{64}", "sha256=" + "0" * 64, self.out, count=1),
+            "header line count changed": re.sub(r"lines=\d+", "lines=1", self.out, count=1),
+            "no play at all": re.sub(r"play: .*?=== END PLAY plays/web-security.md ===\n", "", self.out, flags=re.S),
+            "a second block": self.out.replace(block_end, block_end + "\n=== BEGIN PLAY plays/web-security.md ===", 1),
+        }
+        for name, out in cases.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(out, self.out)
+                self.assertFalse(self.delivered(out))
+        with open(os.path.join(self.kit, "plays", "authentication.md"), encoding="utf-8") as fh:
+            auth = fh.read().replace("\r\n", "\n")
+        self.assertFalse(self.delivered(self.out.replace(self.play, auth)))   # the wrong play under the right header
+        two = dict(self.gm, domains=["web-security", "authentication"])      # blocks must follow the manifest's order
+        self.assertFalse(self.delivered(self.out, two))
+
+        def block(rel):                                                     # two genuine blocks: order decides
+            with open(os.path.join(self.kit, *rel.split("/")), "rb") as fh:
+                data = fh.read()
+            body = data.decode("utf-8").replace("\r\n", "\n")
+            return (f"play: {rel} sha256={hashlib.sha256(data).hexdigest()} lines={len(body.splitlines())}\n"
+                    f"=== BEGIN PLAY {rel} ===\n{body if body.endswith(chr(10)) else body + chr(10)}"
+                    f"=== END PLAY {rel} ===\n")
+        ws, au = block("plays/web-security.md"), block("plays/authentication.md")
+        head = "NONE_GATE\nTARGETED_EXCEPTION web-security\n"
+        self.assertTrue(self.delivered(head + ws + au + "manifest: {}\n", two))
+        self.assertFalse(self.delivered(head + au + ws + "manifest: {}\n", two))
+        self.assertFalse(self.delivered(self.out, {"domains": []}))
+        self.assertFalse(self.N.gate_play_delivery(self.out, None, self.gm)[0])
+
+    def _evidence(self, evs):
+        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}, "change": {"file": "Program.cs"}}
+        return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable, self.env,
+                              self.N)
+
+    def gate_event(self, out, cmd=None):
+        return {"id": "g", "name": "Bash", "input": {"command": cmd or self.cmd}, "result": "Exit code 1\n" + out,
+                "isError": True}
+
+    def test_the_trusted_gate_output_alone_is_the_confirmed_delivery(self):
+        res = self._evidence([self.gate_event(self.out)])
+        self.assertTrue(res["confirmed"], res)
+        self.assertEqual([c["index"] for c in res["checked"]], [0])        # the gate output, re-computed in full
+
+    def test_a_forged_or_altered_gate_output_is_not_confirmed(self):
+        forged = f'cd "{self.kit}" && python -c "print(open(\'none-gate.txt\').read())" Program.cs'
+        res = self._evidence([self.gate_event(self.out, cmd=forged)])      # the genuine text, unsupported form
+        self.assertFalse(res["confirmed"])
+        self.assertIn("G2-G4", " ".join(res["problems"]))
+        lines = self.play.splitlines()
+        altered = self.out.replace(lines[40], lines[40] + " x", 1)          # supported form, not what the kit prints
+        self.assertFalse(self._evidence([self.gate_event(altered)])["confirmed"])
+
+    def test_the_grader_counts_the_gate_delivery_and_still_needs_the_rest(self):
+        keys = ("reviewMode", "domains", "reviewBudget", "scannersSelected", "coverageGaps")
+        ans = {"sensitivity": "NONE", "manifest": {k: self.gm.get(k) for k in keys}, "findings": [],
+               "securityGate": None, "report": "web-security: no finding."}
+        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs", "domains": ["web-security"],
+                             "reviewBudget": "MINIMAL", "scannersSelected": self.gm.get("scannersSelected"),
+                             "coverageGapsInclude": [], "finding": None, "reportNames": ["web-security"],
+                             "securityGate": [None, "PASS"]}}
+        g3 = "G3 validated gate manifest, used by the review"
+        g = self.N.grade(case, [self.gate_event(self.out)], ans, kit=_n(self.kit))
+        self.assertTrue(g["checks"][g3][0], g)
+        partial = self.out.replace(self.play, "\n".join(self.play.splitlines()[:80]) + "\n")
+        read80 = {"id": "r", "name": "Read", "input": {"file_path": os.path.join(self.kit, "plays", "web-security.md"),
+                                                       "offset": 1, "limit": 80}, "result": "1\tpartial",
+                  "isError": False}
+        g = self.N.grade(case, [self.gate_event(partial), read80], ans, kit=_n(self.kit))   # NW-2's shape
+        self.assertFalse(g["checks"][g3][0])
+        other = dict(ans, manifest=dict(ans["manifest"], reviewBudget="FOCUSED"))
+        g = self.N.grade(case, [self.gate_event(self.out)], other, kit=_n(self.kit))
+        self.assertFalse(g["checks"][g3][0])                                 # the manifest must still be used
 
 
 if __name__ == "__main__":

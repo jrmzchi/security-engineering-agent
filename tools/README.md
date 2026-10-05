@@ -292,8 +292,10 @@ good, so that no writer could mark a contradicted record STALE or
 quarantine the store: any `.break` marker next to `<store>.lock` or
 `<store>.quarantine.lock`, whatever it is; either lock if it is not a
 regular file, is dated in the future or is read-only; a store directory
-that is not writable; on Windows, a store too deep for the 259-character
-path limit; and any of these paths that cannot be inspected.
+that is not writable (checked on POSIX: on Windows, `os.access` reports
+every directory writable); on Windows, a store too deep for the
+259-character path limit (this also degrades a store on a system with
+long paths enabled); and any of these paths that cannot be inspected.
 
 `tools/feedback_store/` is a second, standard-library-only Python 3
 package, deliberately separate from `tools/context_manifest/` (it has
