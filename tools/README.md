@@ -278,9 +278,19 @@ also works directly.
 
 ## Feedback store runtime (V4 Batch 1)
 
-**Evidence Reuse is experimental**: it has no demonstrated benefit, and a
-review never depends on it (a missing, corrupted or ineligible store only
-means full validation).
+**`[V4 final]` Evidence Reuse is not provided in this release.**
+`eligibility.decide_reuse()` refuses every record without reading it,
+and no review procedure applies a record: every candidate is validated
+in full. A record in `.security/feedback.json` is repository content
+with no verifiable origin (anyone who can commit can write a REJECTED
+record matching a real vulnerability), so reuse needs a trust model in
+which a record's origin can be verified first. The package and its
+checks (`eligibility._evaluate_reuse_conditions()`) are kept, with their
+tests, for that future design. Since the B4 security review, `load()`
+also reports a store degraded while a lock path (`<store>.lock`,
+`<store>.quarantine.lock`, or either's `.break` marker) exists and is not
+a regular file: no writer could then mark a contradicted record STALE or
+quarantine the store.
 
 `tools/feedback_store/` is a second, standard-library-only Python 3
 package, deliberately separate from `tools/context_manifest/` (it has

@@ -202,7 +202,7 @@ class StaleRecordReuseMutationTests(unittest.TestCase):
 
         self.assertTrue(_buggy_decide_reuse_ignoring_stale(record))  # wrongly reusable
 
-        real = eligibility.decide_reuse(
+        real = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category=record["candidateShape"]["category"],
             candidate_evidence_path=record["evidence"]["path"],
@@ -231,7 +231,7 @@ class UnknownConditionMutationTests(unittest.TestCase):
 
         self.assertTrue(_buggy_check_b(record["invalidationConditions"], {}))  # wrongly passes on UNKNOWN
 
-        real = eligibility.decide_reuse(
+        real = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category=record["candidateShape"]["category"],
             candidate_evidence_path=record["evidence"]["path"],
@@ -259,7 +259,7 @@ class SafetyPatternNotRecheckedMutationTests(unittest.TestCase):
 
         self.assertIsNone(_buggy_check_a(False))  # "no failure reported" -- wrongly treated as passing
 
-        real = eligibility.decide_reuse(
+        real = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category=record["candidateShape"]["category"],
             candidate_evidence_path=record["evidence"]["path"],

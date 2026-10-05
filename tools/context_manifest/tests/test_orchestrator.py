@@ -133,23 +133,23 @@ class SixOutcomesTests(unittest.TestCase):
         result, _ = _run(client=FakeJevClient(responder=_responder(sensitivity="LOW")))
         self.assertEqual(result.jev_outcome, "below_floor")
         self.assertIn("item3", result.manifest["degradation"]["fallbackReason"])
-        result, _ = _run(client=FakeJevClient(responder=_responder(review_budget="MINIMAL", budget_factor="Reversibility")))
-        self.assertEqual(result.jev_outcome, "below_floor")
-        self.assertIn("item7", result.manifest["degradation"]["fallbackReason"])
-        # [CHANGED, B2 gate; outcome-semantic correction]: moved down
-        # within range but no factor named -> refused by the adapter's
-        # budget gate as a POLICY-FLOOR refusal -> below_floor (complete
-        # output, below the effective floor); the validator's item 7
-        # evidence rule is exercised in test_batch2_review_fixes.
-        result, _ = _run(client=FakeJevClient(responder=_responder(review_budget="FOCUSED", budget_factor="none")))
-        self._assert_valid_and_fallback(result, "below_floor")
-        self.assertIn("policy_floor", result.manifest["degradation"]["fallbackReason"])
-        self.assertIn("`none`", result.manifest["degradation"]["fallbackReason"])
+        # [CHANGED, B2 gate; outcome-semantic correction; V4 final]: a
+        # budget below the caller-adjusted one -- inside the legal range
+        # or outside it (MINIMAL, which validator item 7 would refuse too)
+        # -- is refused by the adapter's budget gate as a POLICY-FLOOR
+        # refusal -> below_floor (complete output, below the effective
+        # floor), whatever Factor or confidence comes with it.
+        for lowered in ("MINIMAL", "FOCUSED"):
+            with self.subTest(review_budget=lowered):
+                result, _ = _run(client=FakeJevClient(responder=_responder(review_budget=lowered)))
+                self._assert_valid_and_fallback(result, "below_floor")
+                self.assertIn("policy_floor", result.manifest["degradation"]["fallbackReason"])
+                self.assertIn("may not lower the review budget", result.manifest["degradation"]["fallbackReason"])
 
     def test_6_success_accepted_as_is_not_rewritten(self):
         client = FakeJevClient(responder=_responder(
             yes_domains={"authorization", "file-security", "web-security"},  # superset of floor
-            review_budget="FOCUSED", budget_factor="Reversibility",           # a lawful, DIFFERENT budget
+            review_budget="AUDIT",                                            # a lawful, DIFFERENT budget (raised)
             priorities={"file-security": 3.0, "authorization": 2.0, "web-security": 0.0},
         ))
         result, factory = _run(client=client)
@@ -159,8 +159,8 @@ class SixOutcomesTests(unittest.TestCase):
         self.assertEqual(m["producedBy"], "jev")
         self.assertEqual(m["degradation"], {"jevAttempted": True, "jevOutcome": "success", "fallbackUsed": False, "fallbackReason": None})
         self.assertEqual(m["domains"], ["authorization", "file-security", "web-security"])
-        self.assertEqual(m["reviewBudget"], "FOCUSED")
-        self.assertEqual(m["factorsEvidence"], ["Reversibility"])
+        self.assertEqual(m["reviewBudget"], "AUDIT")
+        self.assertNotIn("factorsEvidence", m)
         self.assertEqual(m["priorityOrder"], ["file-security", "authorization", "web-security"])
         self.assertTrue(m["validity"]["passed"])
         # Not silently normalized back to the built-in manifest:
@@ -199,14 +199,14 @@ class AdversarialTests(unittest.TestCase):
         self.assertEqual(result.audit["ignored_answer_keys"], ["final_verdict", "security_gate"])
 
     def test_reuse_of_a_record_not_offered_as_eligible_is_ignored(self):
-        # The caller offers rec-ok (eligible); Jev "consults" rec-stale which was never offered.
+        # [V4 final] No record is ever offered in this release; Jev "consulting" one anyway is an unasked answer.
         client = FakeJevClient(responder=lambda s, q: ok(answer_payload(
             jev_adapter.JevRequest(s, q), yes_domains={"authorization", "file-security"}, review_budget="ELEVATED", sensitivity="HIGH",
-            reuse_yes={"rec-ok"}, extra_answers={"reuse_rec-stale": {"type": "noul", "noul": 0.99}},
+            extra_answers={"reuse_rec-stale": {"type": "noul", "noul": 0.99}},
         )))
-        result, _ = _run(client=client, reusable_records=[jev_adapter.ReusableRecordSummary("rec-ok", "BOLA/IDOR", "a/R.cs")])
+        result, _ = _run(client=client)
         self.assertEqual(result.jev_outcome, "success")
-        self.assertEqual(result.manifest["intelligenceConsulted"]["feedbackRecordsConsulted"], ["rec-ok"])
+        self.assertNotIn("intelligenceConsulted", result.manifest)
         self.assertIn("reuse_rec-stale", result.audit["ignored_answer_keys"])
 
     def test_request_with_suspected_secret_is_never_sent(self):
@@ -276,9 +276,10 @@ class AdversarialTests(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, json.dumps(result.manifest))
 
     def test_no_partial_mixing_jev_fields_absent_from_fallback(self):
-        # A Jev candidate with priorityOrder + intelligenceConsulted that fails the floor must leave NO trace.
-        client = FakeJevClient(responder=_responder(yes_domains={"file-security"}, priorities={"file-security": 3.0}, reuse_yes={"rec-ok"}))
-        result, _ = _run(client=client, reusable_records=[jev_adapter.ReusableRecordSummary("rec-ok", "BOLA/IDOR", "a/R.cs")])
+        # A Jev candidate with priorityOrder that fails the floor must leave NO trace. ([V4 final] no record can be
+        # offered any more, so intelligenceConsulted is checked by EvidenceReuseNotProvidedTests.)
+        client = FakeJevClient(responder=_responder(yes_domains={"file-security"}, priorities={"file-security": 3.0}))
+        result, _ = _run(client=client)
         self.assertEqual(result.jev_outcome, "below_floor")
         self.assertNotIn("priorityOrder", result.manifest)
         self.assertNotIn("intelligenceConsulted", result.manifest)

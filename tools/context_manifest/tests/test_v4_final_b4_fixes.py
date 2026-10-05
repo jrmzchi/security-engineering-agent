@@ -1,0 +1,222 @@
+"""[V4 final, B4 fix round] Regression tests for the B4 independent security review's findings in this package.
+
+* Minor 3 / user decision 5 -- the Jev client never follows a redirect: the one request goes to the fixed address
+  and a 3xx is a failed call (built-in fallback). Checked against two real loopback HTTP servers.
+* Open point B / user decision 5 -- the secret heuristic recognizes GitHub, Slack, JWT, Azure `AccountKey` and PGP
+  private-key shapes; a hit means no request is sent. Every value below is built at run time from fragments and is
+  not a real credential.
+* Minor 4 / user decision 6 -- the signal floor's two head-then-tail rules match exactly what their regexes match,
+  in linear time.
+
+The caller-adjusted budget gate (user decision 4) is tested in test_batch2_review_fixes.py and the other budget
+suites; Evidence Reuse being off is tested there (EvidenceReuseNotProvidedTests) and in the feedback store's suite.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import random
+import re
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from ... import secret_heuristic
+from .. import jev_client, orchestrator, signal_floor
+from ..validator import Classification
+from .jev_fakes import CountingFactory, FakeJevClient, answer_payload, ok
+from .. import jev_adapter
+
+FAKE_TOKEN = "fake-test-token-not-a-real-credential"
+FLOOR = Classification(sensitivity="HIGH", implicated_domains=frozenset({"authorization"}))
+
+
+# ------------------------------------------------------------------ redirects
+
+
+class _Recorder(http.server.BaseHTTPRequestHandler):
+    """Answers every POST with `self.server.status` and a Location; records each request it sees."""
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        self.server.seen.append((self.path, self.headers.get("Authorization")))
+        self.send_response(self.server.status)
+        if self.server.location:
+            self.send_header("Location", self.server.location)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *a):
+        pass
+
+
+def _server(status, location=None):
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Recorder)
+    srv.status, srv.location, srv.seen = status, location, []
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+class RedirectsAreRefused(unittest.TestCase):
+    def setUp(self):
+        self.target = _server(200)
+        self.addCleanup(self.target.server_close)
+        self.addCleanup(self.target.shutdown)
+
+    def _redirector(self, status):
+        srv = _server(status, location=f"http://127.0.0.1:{self.target.server_port}/stolen")
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv
+
+    def test_no_redirect_is_followed_and_the_token_goes_nowhere_else(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                first = self._redirector(status)
+                url = f"http://127.0.0.1:{first.server_port}/v1/systemone"
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    jev_client._urllib_transport(url, {"Authorization": "Bearer " + FAKE_TOKEN,
+                                                       "Content-Type": "application/json"}, b"{}", 5)
+                self.assertEqual(caught.exception.code, status)
+                self.assertEqual(len(first.seen), 1)
+                self.assertEqual(self.target.seen, [])            # the redirect target never got a request
+
+    def test_the_opener_has_only_the_refusing_redirect_handler(self):
+        handlers = [h for h in jev_client._OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+        self.assertEqual([type(h) for h in handlers], [jev_client._RefuseRedirects])
+
+    def test_a_3xx_is_a_failed_call_and_the_built_in_manifest_is_used(self):
+        def redirected(url, headers, body, timeout):
+            raise urllib.error.HTTPError(url, 302, "Found", {"Location": "http://elsewhere.example/"}, None)
+
+        client = jev_client.JevClient(token=FAKE_TOKEN, transport=redirected)
+        res = client.system_one({}, {})
+        self.assertEqual((res.outcome, res.status), (jev_client.HTTP_ERROR, 302))
+        result = orchestrator.produce_manifest(
+            review_mode="TARGETED", target_change_files=["a/R.cs"], classification=FLOOR,
+            token_provider=lambda: FAKE_TOKEN, client_factory=lambda t: jev_client.JevClient(token=t, transport=redirected))
+        self.assertEqual((result.produced_by, result.jev_outcome), ("built_in", "incomplete_output"))
+        self.assertIn("HTTP 302", result.manifest["degradation"]["fallbackReason"])
+        self.assertNotIn(FAKE_TOKEN, json.dumps(result.manifest) + json.dumps(result.audit, default=str))
+
+
+# ------------------------------------------------------------------ secret shapes
+
+
+def _shapes():
+    """Each new secret shape, assembled from fragments (no real credential is stored in this file)."""
+    a36 = "aB3" * 12
+    return {
+        "github_classic": "gh" + "p_" + a36,
+        "github_server": "gh" + "s_" + a36,
+        "github_fine_grained": "github" + "_pat_" + "11ABCDEFG" + "0" * 13 + "_" + "x" * 20,
+        "slack_bot": "xox" + "b-" + "1234567890-" + "abcdefghij",
+        "jwt": "ey" + "J" + "hbGciOiJIUzI1NiJ9" + "." + "ey" + "J" + "zdWIiOiIxIn0" + "." + "c2lnbmF0dXJl",
+        "azure_account_key": "DefaultEndpointsProtocol=https;Account" + "Key=" + "Q" * 86 + "==",
+        "azure_shared_access_key": "Endpoint=sb://x/;SharedAccess" + "Key = " + "Z" * 44,
+        "pgp_private_key": "-----BEGIN PGP PRIVATE" + " KEY BLOCK-----",
+        "openssh_private_key": "-----BEGIN OPENSSH PRIVATE" + " KEY-----",
+    }
+
+
+class SecretShapes(unittest.TestCase):
+    def test_each_new_shape_is_recognized_alone_and_inside_text(self):
+        for name, value in _shapes().items():
+            with self.subTest(shape=name):
+                self.assertTrue(secret_heuristic.looks_like_secret(value))
+                self.assertTrue(secret_heuristic.looks_like_secret(f"the config sets {value} for the job"))
+                self.assertTrue(secret_heuristic.looks_like_secret(f"url?a=b%20{value}"))   # glued to a letter or digit
+
+    def test_near_misses_are_not_flagged(self):
+        for text in ("ghp_short", "gh_p_" + "a" * 40, "xoxb", "xoxb-short", "eyJhbGci.short.x",
+                     "AccountKey=short", "-----BEGIN PUBLIC KEY-----", "the github_pat_ prefix", "a JWT header eyJ"):
+            with self.subTest(text=text):
+                self.assertFalse(secret_heuristic.looks_like_secret(text))
+
+    def test_a_hit_in_any_outbound_field_means_no_request(self):
+        for name, value in _shapes().items():
+            for field in ("diff_summary", "change_summary"):
+                with self.subTest(shape=name, field=field):
+                    client = FakeJevClient(responder=lambda s, q: ok(answer_payload(
+                        jev_adapter.JevRequest(s, q), yes_domains={"authorization"}, review_budget="ELEVATED",
+                        sensitivity="HIGH")))
+                    factory = CountingFactory(client)
+                    result = orchestrator.produce_manifest(
+                        review_mode="TARGETED", target_change_files=["a/R.cs"], classification=FLOOR,
+                        token_provider=lambda: FAKE_TOKEN, client_factory=factory, **{field: f"sets {value}"})
+                    self.assertEqual(client.calls, [])
+                    self.assertEqual(factory.built, 0)
+                    self.assertEqual((result.produced_by, result.jev_outcome), ("built_in", "incomplete_output"))
+                    self.assertIn("request_redaction_refused", result.manifest["degradation"]["fallbackReason"])
+                    blob = json.dumps(result.manifest) + json.dumps(result.audit, default=str)
+                    self.assertFalse(value in blob, "the secret reached the manifest or the audit")
+
+    def test_the_scan_is_linear_on_crafted_input(self):
+        # "eyJ" * 96000 took about 27 s with an unbounded JWT header.
+        crafted = ("token=" * 24000, "eyJ" * 96000, "eyJa." * 28800, "xoxb-" * 28800, "ghp_" * 36000,
+                   "-----BEGIN " + "A " * 72000, "AccountKey=" * 13000, "github_pat_" * 13000)
+        start = time.perf_counter()
+        for text in crafted:
+            secret_heuristic.looks_like_secret(text)
+        self.assertLess(time.perf_counter() - start, 5.0)
+
+
+# ------------------------------------------------------------------ signal floor
+
+
+def _head_then_tail_rules():
+    rules = [p for p in signal_floor.AMBIENT_CREDENTIAL + signal_floor.STATE_CHANGING_ENDPOINT
+             if isinstance(p, signal_floor._HeadThenTail)]
+    assert len(rules) == 2, rules
+    return rules
+
+
+class SignalFloorHeadThenTail(unittest.TestCase):
+    FRAGMENTS = ("from", "flask", "import", "session", "sessions", " ", "  ", "\n", "x", "_", "methods", "=", "[",
+                 "]", "(", ")", "'", '"', "POST", "GET", "DELETE", "post", ",", "importer")
+
+    def test_matches_exactly_what_the_regex_matches(self):
+        rng = random.Random(20261005)
+        for rule in _head_then_tail_rules():
+            regex = re.compile(rule.pattern)
+            for _ in range(4000):
+                text = "".join(rng.choice(self.FRAGMENTS) for _ in range(rng.randint(0, 30)))
+                self.assertEqual(bool(rule.search(text)), bool(regex.search(text)), (rule.pattern, text))
+
+    def test_boundary_cases(self):
+        flask, methods = sorted(_head_then_tail_rules(), key=lambda r: r.pattern)
+        cases = {
+            flask: (("from flask import session", True), ("from flask import x, session", True),
+                    ("from flask import x\nsession", False), ("from flask import", False),
+                    ("from flask import sessions", False), ("from flask import x\nfrom flask import session", True),
+                    ("from flask importsession", False), ("from  flask\nimport y, session", True)),
+            methods: (("methods=['POST']", True), ("methods = ( 'GET', \"DELETE\" )", True),
+                      ("methods=['GET'] 'POST'", False), ("methods=[", False), ("methods=[]'POST'", False),
+                      ("methods=[ methods=[ 'PUT'", True), ("methods=('GET') methods=['PATCH']", True)),
+        }
+        for rule, rows in cases.items():
+            regex = re.compile(rule.pattern)
+            for text, expected in rows:
+                with self.subTest(pattern=rule.pattern, text=text):
+                    self.assertEqual(bool(regex.search(text)), expected)      # the cases mean what they say
+                    self.assertEqual(bool(rule.search(text)), expected)
+
+    def test_crafted_scope_is_linear(self):
+        scope = {"a.py": "from flask import x " * 7200, "b.py": "methods=[ 'GET', " * 8500}
+        start = time.perf_counter()
+        result = signal_floor.required_domains(scope)
+        self.assertLess(time.perf_counter() - start, 2.0)                     # about 20 s before the fix
+        self.assertEqual(result.domains, frozenset())
+
+    def test_the_rule_still_fires(self):
+        scope = {"app.py": "from flask import Flask, session\n@app.route('/a', methods=['POST'])\n"}
+        self.assertEqual(signal_floor.required_domains(scope).domains, frozenset({"web-security"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

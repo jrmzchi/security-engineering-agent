@@ -754,7 +754,7 @@ class SymlinkSafetyTests(TempRepoTestCase):
 class ReuseCountTests(unittest.TestCase):
     """[ADDED, per a round-1 independent review Major]: increment_reuse_count()
     now exists; confirm it actually moves the counter and actually
-    trips eligibility.decide_reuse()'s threshold after enough calls."""
+    trips eligibility._evaluate_reuse_conditions()'s threshold after enough calls."""
 
     def test_increment_reuse_count_advances_the_counter(self):
         s = store.empty_store()
@@ -779,7 +779,7 @@ class ReuseCountTests(unittest.TestCase):
         # before the increments is stale -- always read the record back
         # from the store, as a real caller would after any mutation.
         record = s["rejectionRecords"]["r1"]
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category=record["candidateShape"]["category"],
             candidate_evidence_path=record["evidence"]["path"],
@@ -793,7 +793,7 @@ class ReuseCountTests(unittest.TestCase):
         self.assertTrue(decision.reusable)  # one call short of the threshold
         store.increment_reuse_count(s, "r1")  # the Nth actual reuse
         record = s["rejectionRecords"]["r1"]
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category=record["candidateShape"]["category"],
             candidate_evidence_path=record["evidence"]["path"],

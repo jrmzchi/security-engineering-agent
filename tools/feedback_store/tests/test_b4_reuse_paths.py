@@ -2,8 +2,12 @@
 disabled paths, and that reuse never causes a finding to be missed.
 
 Each test writes a real `.security/feedback.json`, loads it with `store.load()` and decides with
-`eligibility.decide_reuse()`, the calls the review procedure makes. A contradicted record is then invalidated with
+`eligibility._evaluate_reuse_conditions()`. A contradicted record is then invalidated with
 `store.invalidate_contradicted()` and the store reloaded, so the paths run as one sequence, not as isolated helpers.
+
+[V4 final, user decision 2 on the B4 security review] Evidence Reuse is not provided in this release: the public
+`eligibility.decide_reuse()` refuses every record, and no procedure calls `_evaluate_reuse_conditions()`. These tests
+keep the retained checks working for a future, trusted design; test_v4_final_b4_fixes.py tests the release path.
 
 "Never missed because of reuse" is shown in two ways:
 1. A record that a later validation contradicts can no longer be reused: it is STALE on disk, or the store is
@@ -40,7 +44,7 @@ def _decide(rec, **over):
                                 for e in rec["candidateShape"]["reachabilityPath"]},
     )
     kwargs.update(over)
-    return eligibility.decide_reuse(**kwargs)
+    return eligibility._evaluate_reuse_conditions(**kwargs)
 
 
 class ReusePaths(unittest.TestCase):

@@ -187,13 +187,33 @@ def derive_minimum_dependencies(reachability_path: Sequence[Mapping[str, str]]) 
     deduplicated. Callers may supply additional dependencies beyond
     this (e.g. a config file that gates a control without being a
     named hop) but never fewer.
+
+    [CORRECTED, V4 final, B4 security review Minor 5]: each path is
+    canonicalized once and looked up in a set. Comparing every hop with
+    every one seen before was quadratic (a 2,000-hop record took about
+    27 s to validate). `same_path(a, b)` is `canonical(a) ==
+    canonical(b)`, so the result is unchanged.
     """
     seen: List[str] = []
+    keys = set()
     for entry in reachability_path:
         p = _validate_path(entry["path"])
-        if not any(paths.same_path(p, existing) for existing in seen):
+        key = paths.canonical(p)
+        if key not in keys:
+            keys.add(key)
             seen.append(p)
     return seen
+
+
+def _missing_dependency(minimum: Sequence[str], dependencies: Sequence[str]) -> Optional[str]:
+    """The first path of `minimum` that no entry of `dependencies` names
+    (under `paths.same_path`), or None. Canonicalized once into a set,
+    for the same reason as `derive_minimum_dependencies`. [V4 final]"""
+    keys = {paths.canonical(d) for d in dependencies}
+    for required in minimum:
+        if paths.canonical(required) not in keys:
+            return required
+    return None
 
 
 _QUALIFICATION_MARKERS = (".", "::", "#", "->")
@@ -378,12 +398,12 @@ def new_rejection_record(
         final_deps = list(minimum_deps)
     else:
         final_deps = [_validate_path(d) for d in dependencies]
-        for required in minimum_deps:
-            if not any(paths.same_path(required, d) for d in final_deps):
-                raise SchemaError(
-                    f"dependencies is missing {required!r}, which appears in reachabilityPath -- "
-                    "dependencies must be a superset of every reachabilityPath entry, never fewer"
-                )
+        required = _missing_dependency(minimum_deps, final_deps)
+        if required is not None:
+            raise SchemaError(
+                f"dependencies is missing {required!r}, which appears in reachabilityPath -- "
+                "dependencies must be a superset of every reachabilityPath entry, never fewer"
+            )
 
     # [ADDED, Batch 2 preflight, per explicit instruction closing a Round
     # 6 disclosure]: a bare string (or bytes) is iterable character by
@@ -589,9 +609,9 @@ def validate_rejection_record(record: Any) -> None:
     for d in deps:
         _validate_path(d)  # raises SchemaError for non-str / absolute / '..' / empty
     minimum = derive_minimum_dependencies(shape["reachabilityPath"])
-    for required in minimum:
-        if not any(paths.same_path(required, d) for d in deps):
-            raise SchemaError(f"dependencies is missing {required!r} from reachabilityPath")
+    required = _missing_dependency(minimum, deps)
+    if required is not None:
+        raise SchemaError(f"dependencies is missing {required!r} from reachabilityPath")
 
     last_validation = record["lastValidation"]
     if not isinstance(last_validation, Mapping):

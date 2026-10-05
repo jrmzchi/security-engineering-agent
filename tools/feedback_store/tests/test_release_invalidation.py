@@ -25,7 +25,7 @@ def _record(rid):
 
 
 def _reusable(rec):
-    d = eligibility.decide_reuse(
+    d = eligibility._evaluate_reuse_conditions(
         record=rec, candidate_category="BOLA/IDOR", candidate_evidence_path=PATH[1]["path"], candidate_reachability_path=PATH,
         candidate_trace_confidence="HIGH", pattern_and_scope_match=True, known_condition_states={}, changed_files=[],
         hop_controls_confirmed={eligibility.hop_key(p["path"], p["qualifiedSymbol"]): True for p in PATH})

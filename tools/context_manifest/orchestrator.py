@@ -40,7 +40,8 @@ mapping decision is recorded here and in the Batch 2 verification log):
     complete candidate below the
       adapter-side effective floor
       (PolicyFloorError: caller-
-      adjusted budget gate, unsure
+      adjusted budget gate: any
+      reviewBudget below it; unsure
       sensitivity below the floor)  -> below_floor         (POLICY FLOOR)
     client HTTP_ERROR (422/429/5xx/
       529), TRANSPORT_ERROR, an
@@ -196,6 +197,12 @@ def produce_manifest(
     if not isinstance(factor_adjustment, int) or isinstance(factor_adjustment, bool):
         raise TypeError("factor_adjustment must be an int")
     evidence = factors_evidence if isinstance(factors_evidence, (str, bytes)) else tuple(factors_evidence)
+    # [V4 final] Evidence Reuse is not provided in this release (the record store's reuse decision refuses every
+    # record), so no record can have passed eligibility and there is none to offer Jev. One offered anyway is a
+    # caller error: it never reaches the request or the manifest's intelligenceConsulted.
+    reusable_records = tuple(reusable_records)
+    if reusable_records:
+        raise ValueError("reusable_records must be empty: Evidence Reuse is not provided in this release")
 
     # 0. The applicable floor -- computed ONCE, from the same source the
     #    built-in producer uses, never from anything Jev says.

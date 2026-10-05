@@ -173,7 +173,9 @@ itself, why, and this bound on it.
 
 **`[V4 Batch 1]` This same exception, and this play's own ordinary
 direct-lookup mechanism, extend to `.security/feedback.json`'s
-rejection records** (`tools/feedback_store/invalidation.py`) —
+rejection records** (`tools/feedback_store/invalidation.py`;
+**`[V4 final]`** kept for a future Evidence Reuse, which this release
+does not provide, so no review runs it) —
 Feedback records have no node/edge graph, so the "widen the edges
 around a directly-hit node" mechanic above does not apply verbatim;
 instead, the caller (having already judged a changed file to be this

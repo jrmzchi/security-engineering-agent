@@ -88,7 +88,7 @@ def _decide(record, **overrides):
         },
     )
     kwargs.update(overrides)
-    return eligibility.decide_reuse(**kwargs)
+    return eligibility._evaluate_reuse_conditions(**kwargs)
 
 
 class TempRepo(unittest.TestCase):
@@ -265,7 +265,7 @@ class DecideReuseTrustBoundaryTests(unittest.TestCase):
             "scope": "s",
             "status": "stale",
         }
-        d = eligibility.decide_reuse(
+        d = eligibility._evaluate_reuse_conditions(
             record=rec, candidate_category="BOLA/IDOR", candidate_evidence_path="src/R.cs",
             candidate_reachability_path=rec["candidateShape"]["reachabilityPath"],
             candidate_trace_confidence="HIGH", pattern_and_scope_match=True, known_condition_states={},
@@ -279,7 +279,7 @@ class DecideReuseTrustBoundaryTests(unittest.TestCase):
     def test_non_mapping_record_is_a_decision_not_an_exception(self):
         for junk in (None, "garbage", 42, [], {}):
             with self.subTest(value=junk):
-                d = eligibility.decide_reuse(
+                d = eligibility._evaluate_reuse_conditions(
                     record=junk, candidate_category="X", candidate_evidence_path="a/b.cs",
                     candidate_reachability_path=[{"path": "a/b.cs", "qualifiedSymbol": "N.T.m"}],
                     candidate_trace_confidence="HIGH", pattern_and_scope_match=True,
@@ -422,7 +422,7 @@ class PathSemanticsConsistencyTests(unittest.TestCase):
         )
 
     def test_check_c_sees_case_variant_as_changed(self):
-        d = eligibility.decide_reuse(
+        d = eligibility._evaluate_reuse_conditions(
             record=self._rec(), candidate_category="BOLA/IDOR", candidate_evidence_path="src/file.cs",
             candidate_reachability_path=[{"path": "src/file.cs", "qualifiedSymbol": "Ns.File.Do(int)"}],
             candidate_trace_confidence="HIGH", pattern_and_scope_match=True, known_condition_states={},

@@ -34,12 +34,13 @@ class RepresentativeTaskSetTests(unittest.TestCase):
         self.assertIn("Jev not invoked", r["jev_path"]["degradation"]["fallbackReason"])
 
     def test_criterion_3_discernible_effect_without_domain_reduction(self):
-        # T3: same domains, lawful lower budget with a named Factor.
+        # T3: [V4 final] a lower budget, even with a named Factor, is below
+        # the caller-adjusted budget (a gate): the built-in manifest is used.
         t3 = self.results["T3"]
-        self.assertEqual(t3["jev_outcome"], "success")
-        self.assertEqual(t3["jev_path"]["domains"], t3["built_in"]["domains"])
-        self.assertNotEqual(t3["jev_path"]["reviewBudget"], t3["built_in"]["reviewBudget"])
-        self.assertEqual(t3["jev_path"]["reviewBudget"], "FOCUSED")
+        self.assertEqual(t3["jev_outcome"], "below_floor")
+        self.assertEqual(t3["jev_path"]["producedBy"], "built_in")
+        self.assertEqual(t3["jev_path"]["reviewBudget"], t3["built_in"]["reviewBudget"])
+        self.assertEqual(t3["jev_path"]["reviewBudget"], "ELEVATED")
         # T2: superset domains + higher budget + priority order.
         t2 = self.results["T2"]
         self.assertEqual(t2["jev_outcome"], "success")
@@ -53,23 +54,24 @@ class RepresentativeTaskSetTests(unittest.TestCase):
         self.assertIsNotNone(t5["jev_path"]["priorityOrder"])
         self.assertIsNone(t5["built_in"]["priorityOrder"])
 
-    def test_t4_fresh_record_consulted_only_after_real_eligibility(self):
+    def test_t4_fresh_record_is_not_reused_in_this_release(self):
+        # [V4 final] Evidence Reuse is not provided: the fresh record is refused too, nothing is offered or consulted.
         t4 = self.results["T4"]
-        self.assertTrue(t4["reuse_decision"]["reusable"])
+        self.assertFalse(t4["reuse_decision"]["reusable"])
+        self.assertEqual(t4["reuse_decision"]["reasons"], ["EVIDENCE_REUSE_NOT_PROVIDED"])
         self.assertEqual(t4["jev_outcome"], "success")
-        self.assertEqual(t4["jev_path"]["intelligenceConsulted"]["feedbackRecordsConsulted"], ["rec-report-ownership"])
+        self.assertIsNone(t4["jev_path"]["intelligenceConsulted"])
         self.assertIsNone(t4["built_in"]["intelligenceConsulted"])
 
     def test_t4b_stale_record_is_cold(self):
         t4b = self.results["T4b"]
         self.assertFalse(t4b["reuse_decision"]["reusable"])
-        self.assertIn("RECORD_STALE", t4b["reuse_decision"]["reasons"])
+        self.assertEqual(t4b["reuse_decision"]["reasons"], ["EVIDENCE_REUSE_NOT_PROVIDED"])
         self.assertEqual(t4b["jev_outcome"], "success")
         self.assertIsNone(t4b["jev_path"]["intelligenceConsulted"])  # nothing offered, nothing consulted
-        # Everything else equals T4 -- the ONLY difference is the missing reuse.
+        # T4 and T4b are now the same: no record is reused either way.
         t4 = self.results["T4"]
-        self.assertEqual(t4b["jev_path"]["domains"], t4["jev_path"]["domains"])
-        self.assertEqual(t4b["jev_path"]["reviewBudget"], t4["jev_path"]["reviewBudget"])
+        self.assertEqual(t4b["jev_path"], t4["jev_path"])
 
     def test_criterion_5_explicit_deep(self):
         ok_case = self.results["DEEP-fixture-pair"]

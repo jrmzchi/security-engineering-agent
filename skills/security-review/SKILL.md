@@ -182,21 +182,28 @@ Final findings
    domain, budget or activity result fell below the deterministic
    POLICY floor or the caller-adjusted budget. Jev is only ever asked about
    sensitivity (never below item 0's floor), additional domains (never
-   fewer than the floor), review budget (within its legal range; it may
-   raise the budget freely, but may lower it below the caller-adjusted
-   budget — `compute_review_budget()` with this step's own
-   `factor_adjustment` — only when both its budget answer and its named
-   Factor have confidence ≥ 0.5; otherwise the whole candidate is
-   discarded as `below_floor` — a complete answer below the effective
-   floor, not an output defect — and the built-in manifest with the
-   caller-adjusted budget is used), priority order, and which
-   already-eligible Feedback records to consult — never about findings,
-   exploitability, chains, remediation or the gate (see
-   `work/v4-planning/v4-design.md` section 5); anything else in a Jev
-   response is ignored and reported, never used. **What to put in the
-   fields sent to Jev** — this is YOUR discipline, not something the code
-   enforces (it only runs a secret-shape heuristic and refuses to send
-   on a hit; there is no length or content limit):
+   fewer than the floor), review budget (within its legal range and
+   never below the caller-adjusted budget — `compute_review_budget()`
+   with this step's own `factor_adjustment`. **`[V4 final]`** That
+   budget is a gate: Jev may raise the budget freely, but any lower
+   answer, however confident and whatever Factor it names, discards the
+   whole candidate as `below_floor` — a complete answer below the
+   effective floor, not an output defect — and the built-in manifest
+   with the caller-adjusted budget is used; lowering the budget is this
+   step's own Factors reasoning, never Jev's), and priority order —
+   never about findings, exploitability, chains, remediation or the
+   gate (see `work/v4-planning/v4-design.md` section 5); anything else
+   in a Jev response is ignored and reported, never used. Before any
+   request, the client refuses every HTTP redirect (a 3xx is a failed
+   call, so the token is only ever sent to the fixed API address).
+   **What to put in the fields sent to Jev** — this is YOUR discipline,
+   not something the code enforces. The code only runs a secret-shape
+   heuristic and refuses to send on a hit (the built-in manifest is
+   then used); there is no length or content limit. The heuristic
+   recognizes common shapes — AWS, GitHub and Slack tokens, JWTs, an
+   Azure `AccountKey=`, PEM and PGP private keys, `password=`-style
+   assignments — and misses any other, so it never makes a field safe
+   to fill with more than the minimum below:
    - `target_change_files`: repository-relative paths of the changed
      files, nothing else.
    - `diff_summary` / `change_summary`: one or two plain-language
@@ -209,8 +216,9 @@ Final findings
      POST /reports/export") — never config contents, connection
      strings, request bodies or user data.
    - `budget_factor_notes`: short Factor observations in words.
-   - `reusable_records`: only records that already passed Batch 1's
-     eligibility checks, and only their id, category and sink path.
+   - `reusable_records`: always empty. Evidence Reuse is not provided
+     in this release (step 2), and `produce_manifest()` refuses any
+     record.
    - `scanner_availability`: tool name → true/false.
    If a field would need more than that to be useful, leave it empty
    rather than paste raw material. The built-in path is
@@ -222,52 +230,21 @@ Final findings
    repository and is fresh, consult it instead of rediscovering
    everything from scratch. **`[V4 Batch 0]`** When step 1 built a
    manifest, load domain(s) from its own `domains` field rather than
-   recomputing them separately here. **`[V4 Batch 1]`** Also load
-   `.security/feedback.json` here (`tools/feedback_store/store.py`),
-   the same way as `.security/baseline.json`/`attack-surface.json` —
-   apply Selective Invalidation (ordinary changed-files lookup, the
-   central-component broader-invalidation extension, and non-file
-   invalidation-condition resolution — see
-   `plays/security-impact-analysis.md`'s own `[V4 Batch 1]` note) before
-   step 7 ever tries to reuse anything from it. A missing or corrupted
-   store degrades Evidence Reuse for this run only (every candidate
-   just goes through full validation) — it never blocks or skips this
-   step itself. **`[V4 release]`** The same applies when step 1's
-   fallback applies (no working Python 3 interpreter): Evidence Reuse
-   is then OFF for the whole run — do not read `.security/feedback.json`
-   records and apply their checks by hand, do not reuse any record, do
-   not write the store; every candidate goes through full validation
-   in step 7, and the review's notes say why. Occurrence identity and
-   path comparison are only defined by `tools/feedback_store/`'s code.
-   Likewise, if a `tools/feedback_store/` call raises (for example a
-   changed-files path it refuses), treat it as a degraded store: Evidence
-   Reuse is off for the rest of the run. Never retry with the offending
-   input filtered out or apply the checks by hand. **Reuse being off
-   never excuses leaving a contradicted record reusable:** whenever full
-   validation resolves a candidate CONFIRMED or NEEDS_VERIFICATION where
-   a REJECTED record for the same occurrence exists
-   (`plays/finding-validation.md` step 6), call
-   `store.invalidate_contradicted()` — the one write allowed in a
-   degraded or raising run (in a quarantined run, find that record with
-   `store.load_for_invalidation()`, never for reuse; a store that cannot
-   be parsed cannot name the record, so the notes state the confirmed
-   finding instead). It marks the record STALE durably, or, if
-   that cannot be guaranteed, quarantines the store (`load()` then
-   reports it degraded and nothing is reused until
-   `store.recover_quarantine()` has verified every listed record —
-   a separate, explicit maintenance action, never a step of a review
-   run); if it raises, the store must be treated as unusable for reuse,
-   and the review's notes say so. **`[ADDED, per a round-1 independent review Minor]`**
-   When the store is reported degraded, do NOT write to
-   `.security/feedback.json` this run (the sole exception is
-   `store.invalidate_contradicted()` above, which never rewrites a store
-   it cannot parse) — do not "auto-heal" by writing
-   a fresh/empty store back over it, which would silently destroy
-   every other rejection and human-confirmed miss record the degraded
-   load couldn't parse alongside the one bad record. Surface the
-   degradation and its reason in the review's own notes; fixing or
-   intentionally rebuilding a corrupted store is a separate, explicit
-   action, never an automatic side effect of this step.
+   recomputing them separately here. **`[V4 final]` Evidence Reuse is not provided in this release.**
+   Do not load `.security/feedback.json` to reuse anything from it, and
+   never skip, shorten or replace a validation, or drop or downgrade a
+   finding, because a record in it says REJECTED: every candidate goes
+   through full validation in step 7, exactly as if the file did not
+   exist. That file is repository content with no verifiable origin
+   (anyone who can commit can write a REJECTED record that matches a
+   real vulnerability), and `tools/feedback_store/eligibility.py`'s
+   `decide_reuse()` refuses every record, whatever it contains. Do not
+   write rejection records to it either: none could be used. A REJECTED
+   record is not evidence for or against a candidate; when the review
+   confirms a finding that such a record calls REJECTED, the review's
+   notes say so. Offering reuse again needs a separate trust model in
+   which a record's origin can be verified, which is not part of this
+   release.
 3. **Attack surface identification.** Enumerate inputs an attacker
    controls: HTTP requests, query params, file uploads, headers, cookies,
    deserialized payloads, environment/config, third-party webhooks. If
@@ -335,17 +312,9 @@ Final findings
    `plays/finding-validation-procedure.md`: read that whole file before
    validating any candidate. Reading only part of
    `plays/finding-validation.md` does not apply the procedure.
-   **`[V4 Batch 1]`** Before invoking it for a given candidate, check
-   Evidence Reuse eligibility against `.security/feedback.json` per
-   `plays/finding-validation.md`'s own "Feedback Learning — reusing a
-   REJECTED result" procedure — only when every one of that
-   procedure's checks holds does this step skip re-invoking
-   `skills/security-validate`; any check failing (or the candidate
-   never matching an existing record's occurrence identity in the
-   first place) means this step runs in full, exactly as if no
-   Feedback record existed at all. A reused conclusion is never
-   presented as freshly re-validated — the audit trail records which
-   record ID was reused. Once
+   **`[V4 final]`** Evidence Reuse is not provided in this release
+   (step 2): this step always runs in full for every candidate, and a
+   record in `.security/feedback.json` never replaces it. Once
    two or more findings in the same area are not REJECTED (CONFIRMED or
    `NEEDS_VERIFICATION`), check
    `plays/attack-chain-analysis.md`'s concrete test for whether any of

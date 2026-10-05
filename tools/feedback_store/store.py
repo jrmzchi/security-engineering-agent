@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import tempfile
 import time
 from dataclasses import dataclass
@@ -511,7 +512,46 @@ def load(path: str, *, repo_root: str) -> LoadResult:
                 "and then call recover_quarantine(), which verifies them first."
             ),
         )
+    unusable = _unusable_lock_path(path, repo_root=repo_root)
+    if unusable is not None:
+        return LoadResult(
+            store=None, ok=False, degraded=True,
+            reason=(
+                f"the lock path {unusable!r} exists and is not a regular file: no writer can take this lock, so a "
+                "contradicted record could neither be marked STALE nor quarantined. No record may be reused until "
+                "it is removed by hand."
+            ),
+        )
     return _load_unchecked(path, repo_root=repo_root)
+
+
+def _lock_paths_for(path: str):
+    """Every lock-mechanism path of the store and of its quarantine marker: each lock and its breaker marker."""
+    for lock in (_lock_path_for(path), _lock_path_for(_quarantine_path_for(path))):
+        yield lock
+        yield _breaker_path_for(lock)
+
+
+def _unusable_lock_path(path: str, *, repo_root: str) -> Optional[str]:
+    """[ADDED, V4 final, B4 security review Major 2] The first lock path that exists but is not a regular file, or None.
+
+    A directory (or a link, a junction, any other object) at a lock path can never be created with `O_EXCL` nor
+    removed as a stale lock, so every write fails: `invalidate_contradicted()` cannot mark a record STALE, and its
+    quarantine, which takes `<path>.quarantine.lock`, fails too. Such an object is easy to commit to a repository.
+    `load()` therefore reports the store degraded while one exists, so a record that could not be invalidated is
+    never reusable. A regular file is an ordinary lock (a writer at work, or a stale lock that ages out) and is
+    fine. A path that cannot be inspected counts as unusable (fail closed)."""
+    for lock in _lock_paths_for(path):
+        try:
+            _resolve_safe(lock, repo_root)
+            info = os.lstat(lock)
+        except FileNotFoundError:
+            continue
+        except (OSError, StoreError):
+            return lock
+        if not stat.S_ISREG(info.st_mode):
+            return lock
+    return None
 
 
 def _load_unchecked(path: str, *, repo_root: str) -> LoadResult:

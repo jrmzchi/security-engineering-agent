@@ -140,7 +140,16 @@ class ValidationEntryTests(unittest.TestCase):
             with self.subTest(step=step):
                 self.assertIn(step, self.ENTRY)
         self.assertLess(len(self.ENTRY), 20000)
-        self.assertLess(len(self.ENTRY), len(self.PLAY) / 2)
+        # [CHANGED, V4 final B4 fix round] This was `len(ENTRY) < len(PLAY) / 2`, a proxy for "the entry holds the
+        # procedure, not the whole play". The play's Evidence Reuse procedure was removed (user decision 2), so the
+        # play shrank while the entry did not change, and the proxy no longer measured that. Checked directly
+        # instead: none of the play's sections after the copied range is in the entry.
+        for later in ("## Baseline origin", "## Vulnerability chaining", "## Rejected findings", "## Feedback Learning",
+                      "## Remediation requirements", "## Verification requirements", "## Safe testing",
+                      "## Failure handling"):
+            with self.subTest(section=later):
+                self.assertIn(later, self.PLAY)
+                self.assertNotIn(later, self.ENTRY)
 
     def test_every_validator_path_requires_the_entry(self):
         # review M1: the independent validator role and its wrappers, not only the skills

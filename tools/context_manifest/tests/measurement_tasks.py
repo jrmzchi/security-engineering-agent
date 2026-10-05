@@ -14,6 +14,12 @@ T4/T4b build a real `.security/feedback.json`-shaped record and run
 Batch 1's actual `eligibility.decide_reuse` to decide what may be
 offered to Jev as reusable intelligence -- the test file (not the
 package) is allowed to import tools.feedback_store.
+
+[V4 final] Evidence Reuse is not provided in this release:
+`decide_reuse` refuses the fresh T4 record as well, so nothing is
+offered in either task and T4 behaves exactly like T4b. T3's scripted
+lower budget is now below the caller-adjusted budget, a gate, so T3
+falls back to the built-in manifest (below_floor).
 """
 
 from __future__ import annotations

@@ -46,7 +46,7 @@ def _decide(record, **overrides):
         hop_controls_confirmed=_all_hops_confirmed(record),
     )
     kwargs.update(overrides)
-    return eligibility.decide_reuse(**kwargs)
+    return eligibility._evaluate_reuse_conditions(**kwargs)
 
 
 class DecideReuseTests(unittest.TestCase):
@@ -216,7 +216,7 @@ class LineRangeShiftDoesNotBypassEligibilityTests(unittest.TestCase):
     def test_identity_matches_but_check_a_still_refuses_reuse(self):
         record = self._record_with_line_ranges()
         candidate_path = self._shifted_candidate_path()
-        d = eligibility.decide_reuse(
+        d = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category="BOLA/IDOR",
             candidate_evidence_path="a/Repository.cs",
@@ -236,7 +236,7 @@ class LineRangeShiftDoesNotBypassEligibilityTests(unittest.TestCase):
         # (a), not some side effect of the lineRange shift itself.
         record = self._record_with_line_ranges()
         candidate_path = self._shifted_candidate_path()
-        d = eligibility.decide_reuse(
+        d = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category="BOLA/IDOR",
             candidate_evidence_path="a/Repository.cs",

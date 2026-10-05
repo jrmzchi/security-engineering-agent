@@ -56,7 +56,7 @@ def _miss(**overrides):
 
 
 def _decide(record, candidate_path, changed):
-    return eligibility.decide_reuse(
+    return eligibility._evaluate_reuse_conditions(
         record=record, candidate_category="BOLA/IDOR", candidate_evidence_path=candidate_path,
         candidate_reachability_path=[{"path": candidate_path, "qualifiedSymbol": "MyApp.Report.Get(int)"}],
         candidate_trace_confidence="HIGH", pattern_and_scope_match=True, known_condition_states={},
@@ -255,7 +255,7 @@ class AtomicMutatorTests(TempRepo):
         self.assertEqual(s["rejectionRecords"]["L"]["status"], schema.STATUS_STALE)
         with self.assertRaises(store.StoreError):
             store.increment_reuse_count(s, "L")
-        d = eligibility.decide_reuse(
+        d = eligibility._evaluate_reuse_conditions(
             record=s["rejectionRecords"]["L"], candidate_category="BOLA/IDOR", candidate_evidence_path="a/x.cs",
             candidate_reachability_path=[{"path": "a/x.cs", "qualifiedSymbol": "N.T.Get"}], candidate_trace_confidence="HIGH",
             pattern_and_scope_match=True, known_condition_states={}, changed_files=[], hop_controls_confirmed={},

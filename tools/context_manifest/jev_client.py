@@ -85,11 +85,25 @@ class ClientResult:
     request_id: Optional[str] = None
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """[ADDED, V4 final, B4 security review Minor 3] Never follow a redirect. urllib's default opener follows 3xx,
+    also to plain http:// or to another host, and re-sends the Authorization header there. Returning None here makes
+    urllib raise HTTPError for the 3xx itself, so the one request to the fixed base URL is the only request; the
+    client reports it as HTTP_ERROR and the orchestrator falls back to the built-in producer."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Built once: urllib's default handlers (HTTPS verifies the certificate and the host name), with redirects refused.
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
 def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float):
     request = urllib.request.Request(url, data=body, method="POST")
     for name, value in headers.items():
         request.add_header(name, value)
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 -- fixed https base URL
+    with _OPENER.open(request, timeout=timeout) as response:  # noqa: S310 -- fixed https base URL
         return response.status, dict(response.headers.items()), response.read()
 
 

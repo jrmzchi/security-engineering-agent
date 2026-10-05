@@ -194,7 +194,7 @@ class UnicodeClosureTests(unittest.TestCase):
         self.assertFalse(paths.same_path("src/ί̈.cs", "src/ΐ.cs"))
 
     def _decide(self, record, cand, changed):
-        return eligibility.decide_reuse(
+        return eligibility._evaluate_reuse_conditions(
             record=record, candidate_category="BOLA/IDOR", candidate_evidence_path=cand,
             candidate_reachability_path=[{"path": cand, "qualifiedSymbol": "MyApp.R.Find(int)"}],
             candidate_trace_confidence="HIGH", pattern_and_scope_match=True, known_condition_states={},

@@ -55,6 +55,38 @@ import re
 from dataclasses import dataclass
 from typing import FrozenSet, Mapping, Tuple
 
+
+class _HeadThenTail:
+    """The regex `<head>[^<stop>]*<tail>`, matched in linear time. [CORRECTED, V4 final, B4 security review Minor 4]
+
+    As one regex, every `head` occurrence re-scanned the rest of its segment, so a crafted file with many heads and no
+    stop character backtracked quadratically (144 KB: about 10 s per pattern). Here each head is followed by one
+    search for `tail` up to the next `stop` character, and a later head inside an already-searched segment is skipped:
+    a tail after it lies in the part already searched. The matches are the regex's own, so no miss and no false fire
+    is added. `pattern` keeps the equivalent regex, for reading and for the equivalence test.
+    """
+
+    def __init__(self, head: str, stop: str, tail: str) -> None:
+        self.pattern = f"{head}[^{stop}]*{tail}"
+        self._head = re.compile(head)
+        self._stop = re.compile(f"[{stop}]")
+        self._tail = re.compile(tail)
+
+    def search(self, text: str):
+        searched_to = 0
+        for head in self._head.finditer(text):
+            start = head.end()
+            if start < searched_to:
+                continue
+            stop = self._stop.search(text, start)
+            end = stop.start() if stop else len(text)
+            tail = self._tail.search(text, start, end)
+            if tail:
+                return tail
+            searched_to = end
+        return None
+
+
 _STATE_VERBS = r"(?:delete|remove|update|create|reset|transfer|approve|revoke|disable|enable|logout|signout|deactivate|cancel)"
 
 AMBIENT_CREDENTIAL = (
@@ -71,7 +103,7 @@ AMBIENT_CREDENTIAL = (
     re.compile(r"""from\s+['"](?:express-session|cookie-session)['"]"""),
     # Python
     re.compile(r"\bSESSION_COOKIE_[A-Z_]+\b"),
-    re.compile(r"\bfrom\s+flask\s+import\b[^\n]*\bsession\b"),
+    _HeadThenTail(r"\bfrom\s+flask\s+import\b", r"\n", r"\bsession\b"),
     re.compile(r"\bdjango\.contrib\.sessions\b"),
 )
 
@@ -85,7 +117,7 @@ STATE_CHANGING_ENDPOINT = (
     re.compile(r"\b(?:app|router)\.(?:post|put|patch|delete)\s*\("),
     re.compile(r"""\b(?:app|router)\.get\(\s*['"][^'"]*\b""" + _STATE_VERBS, re.I),
     # Python (Flask-style)
-    re.compile(r"""methods\s*=\s*[\[(][^\])]*['"](?:POST|PUT|PATCH|DELETE)['"]"""),
+    _HeadThenTail(r"methods\s*=\s*[\[(]", r"\])", r"""['"](?:POST|PUT|PATCH|DELETE)['"]"""),
     re.compile(r"@\w+\.(?:post|put|patch|delete)\s*\("),
     re.compile(r"""@\w+\.(?:route|get)\(\s*['"][^'"]*\b""" + _STATE_VERBS, re.I),
 )

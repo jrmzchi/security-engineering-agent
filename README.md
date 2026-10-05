@@ -57,9 +57,10 @@ in "V4 components" below):
 - **optional** Jev (TypeSafe) assistance for that manifest, which is held
   to the same deterministic floor and falls back to the built-in producer
   on any problem;
-- an **experimental** Evidence Reuse store (`.security/feedback.json`,
-  `tools/feedback_store/`) that lets a still-eligible REJECTED conclusion be
-  reused only after every eligibility and freshness check passes;
+- **no Evidence Reuse in this release**: a REJECTED record in
+  `.security/feedback.json` never replaces a validation (see "V4
+  components"); the store code in `tools/feedback_store/` is kept for a
+  future design;
 - **enterprise identity** review guidance (AD/LDAP, SSO/OIDC/JWT from Entra
   ID or ADFS, Windows Integrated Authentication) in
   `plays/enterprise-identity-security.md`.
@@ -84,46 +85,39 @@ network connection, or a `TYPESAFE_API_KEY`.
   `cli manifest` command need Python too (their no-Python behaviour is in
   `plays/security-change-detection.md` and `skills/security-review` step 1),
   and so does the kit's own consistency check, which stops with `ERROR` (exit code 2)
-  rather than skipping its `SCOPE_COVERAGE` category. Evidence Reuse is
-  off without Python: no record is reused or written, so every candidate
-  gets full validation.
+  rather than skipping its `SCOPE_COVERAGE` category.
 - **Jev (optional, experimental).** With `TYPESAFE_API_KEY` set in the
   environment, the orchestrator makes one HTTPS request to the TypeSafe
-  System One API, with no retry and a per-socket-operation timeout. Jev may add domains, raise
-  sensitivity, order domains, pick which already-eligible Feedback records
-  to consult and choose the review budget within its legal
-  range (below the caller's own Factors conclusion only when both its
-  budget answer and its named Factor have confidence of at least 0.5); it
-  never removes a floor domain, never lowers sensitivity, and never decides findings,
-  exploitability, chains, remediation or the gate. Its candidate is
+  System One API, with no retry, no redirect followed (a 3xx is a failed
+  call, so the key only goes to that address) and a per-socket-operation
+  timeout. Jev may add domains, raise sensitivity, order domains and
+  raise the review budget within its legal range; it never removes a
+  floor domain, never lowers sensitivity, never lowers the budget below
+  the caller's own Factors conclusion (that budget is a gate: a lower
+  answer, however confident, discards the candidate as `below_floor`),
+  and never decides findings, exploitability, chains, remediation or
+  the gate. Its candidate is
   validated against the same deterministic floor. A missing or rejected
   key, a timeout, a transport or HTTP error, malformed or incomplete
   output, or a candidate below the floor each falls back to the built-in
   manifest, and the outcome is recorded in `degradation.jevOutcome`. The
-  outbound request carries a fixed field set and is refused if any field
-  looks like a secret; keeping those fields to short, value-free
-  descriptions is the reviewing agent's job (`skills/security-review`
-  step 1 lists what may go in each).
-- **Evidence Reuse (experimental).** A REJECTED conclusion recorded in the
-  target repository's `.security/feedback.json` is reused only when the
-  candidate has the same occurrence identity (sink, category and exact
-  ordered call path) and every eligibility check passes: pattern and scope
-  re-inspected in the current code, no invalidation condition true or
-  unknown, no dependency changed, every intermediate control re-confirmed,
-  and the record not stale. Anything ineligible, stale, malformed or
-  ambiguous means full validation. A record never changes which scanners
-  run or which candidates are generated. A missing or corrupted store
-  degrades reuse for that run only and is never overwritten automatically.
-  A record that a new validation contradicts is marked STALE even when
-  reuse is off for the run (`store.invalidate_contradicted()`); if that
-  cannot be persisted, the store is quarantined
-  (`.security/feedback.json.quarantine`) and nothing is reused until a
-  person runs `store.recover_quarantine()` as a separate maintenance step
-  (never during a review), which first verifies the record is STALE. A
-  store that cannot be parsed cannot name a contradicted record: the
-  review's notes state the confirmed finding, and whoever repairs the
-  store must re-validate it before any reuse.
-  Procedure: `plays/finding-validation.md`'s "Feedback Learning" sections;
+  outbound request carries a fixed field set and is not sent if any field
+  looks like a secret. That check is a heuristic: it recognizes common
+  shapes (AWS, GitHub and Slack tokens, JWTs, an Azure `AccountKey=`, PEM
+  and PGP private keys, `password=`-style assignments) and misses others.
+  Keeping the fields to short, value-free descriptions is the reviewing
+  agent's job (`skills/security-review` step 1 lists what may go in each).
+- **Evidence Reuse: not provided in this release.** A REJECTED record in
+  the target repository's `.security/feedback.json` never skips, shortens
+  or replaces a validation and never drops or downgrades a finding: every
+  candidate is validated in full. The store is repository content with no
+  verifiable origin, so anyone who can commit could write a REJECTED
+  record matching a real vulnerability; `tools/feedback_store/`'s
+  `eligibility.decide_reuse()` therefore refuses every record, and no
+  flag, argument or environment variable turns reuse on. The store code
+  and its checks are kept, with their tests, for a future release that
+  first needs a trust model in which a record's origin can be verified.
+  Details: `plays/finding-validation.md`'s "Feedback Learning" sections;
   format: `templates/feedback-store.md`.
 - **Enterprise identity.** Loaded only when the play's "When this play
   applies" signals are present (for example `AddOpenIdConnect`,
@@ -132,9 +126,9 @@ network connection, or a `TYPESAFE_API_KEY`.
   Kerberos environment.
 
 **What V4 does not claim.** V4 makes no token-saving, cost or speed claim,
-and no claim that Jev or Evidence Reuse improves review quality or
-efficiency; neither has a demonstrated benefit, which is why both are
-labelled optional/experimental. The design documents in
+and no claim that Jev improves review quality or efficiency; it has no
+demonstrated benefit, which is why it is labelled optional/experimental,
+and Evidence Reuse is not provided at all. The design documents in
 `work/v4-planning/` describe hypotheses of that kind; they are design
 records, not release claims.
 
@@ -376,8 +370,11 @@ clean scan.
 - AI-driven semantic review can still miss vulnerabilities or produce
   findings that need human judgment — treat `NEEDS_VERIFICATION` and LOW
   confidence findings as leads, not conclusions.
-- Jev assistance and Evidence Reuse are experimental (see "V4
-  components"). Known Evidence Reuse limitations:
+- Jev assistance is experimental, and Evidence Reuse is not provided (see
+  "V4 components"). The secret check on Jev's outbound request is a
+  heuristic that misses unrecognized secret shapes. Known limitations of
+  the retained store code (`tools/feedback_store/`), which a future
+  Evidence Reuse would inherit:
   - **Unsupported `qualifiedSymbol` forms are refused.** They are Go
     receiver methods (`(*T).Method`, `pkg.(*T).Method`, `pkg.(T).Method`,
     import-path forms), C++ anonymous-namespace spellings anywhere in the

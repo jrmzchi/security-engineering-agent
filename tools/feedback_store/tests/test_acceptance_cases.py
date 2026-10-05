@@ -110,7 +110,7 @@ class Case1SafelyReusableTests(unittest.TestCase):
         record = _build_case1_record()
         current_service_text = _read(f"{AUTHZ_SAFE}/ReportService.cs")
         pattern_still_holds = OWNERSHIP_CHECK_LINE in current_service_text  # the caller's own re-inspection
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category="BOLA/IDOR",
             candidate_evidence_path=f"tests/fixtures/{AUTHZ_SAFE}/ReportRepository.cs",
@@ -163,7 +163,7 @@ class Case2StaleSinkChangeTests(unittest.TestCase):
         pattern_still_holds = "command.Parameters.AddWithValue" in edited_text
         self.assertFalse(pattern_still_holds)
 
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=self._record(),
             candidate_category="SQL injection",
             candidate_evidence_path=f"tests/fixtures/{SQL_SAFE}/UserRepository.cs",
@@ -231,7 +231,7 @@ class Case4UpstreamControlRemovedTests(unittest.TestCase):
         # control gone.
         hop_confirmed[eligibility.hop_key(f"tests/fixtures/{AUTHZ_SAFE}/ReportService.cs", "ReportService.GetReport")] = False
 
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category="BOLA/IDOR",
             candidate_evidence_path=f"tests/fixtures/{AUTHZ_SAFE}/ReportRepository.cs",
@@ -279,7 +279,7 @@ class Case5NewCallerNewPathTests(unittest.TestCase):
             {"path": f"tests/fixtures/{AUTHZ_SAFE}/BackgroundExportJob.cs", "qualifiedSymbol": "BackgroundExportJob.Handle"},
             {"path": f"tests/fixtures/{AUTHZ_SAFE}/ReportRepository.cs", "qualifiedSymbol": "ReportRepository.FindById"},
         ]
-        decision = eligibility.decide_reuse(
+        decision = eligibility._evaluate_reuse_conditions(
             record=record,
             candidate_category="BOLA/IDOR",
             candidate_evidence_path=f"tests/fixtures/{AUTHZ_SAFE}/ReportRepository.cs",

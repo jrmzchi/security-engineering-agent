@@ -53,7 +53,7 @@ class RequestBuildTests(unittest.TestCase):
     def test_questions_cover_exactly_the_permitted_surface(self):
         req = jev_adapter.build_request(_inp())
         keys = set(req.questions)
-        expected = {"sensitivity", "review_budget", "budget_factor", "reuse_rec-1"}
+        expected = {"sensitivity", "review_budget", "reuse_rec-1"}  # [V4 final] no budget_factor: Jev never lowers
         expected |= {f"domain_{d}" for d in ALL_DOMAINS} | {f"priority_{d}" for d in ALL_DOMAINS}
         self.assertEqual(keys, expected)
         # Nothing Jev may not decide is ever asked.
@@ -153,26 +153,34 @@ class ResponseParseTests(unittest.TestCase):
         for forbidden in ("final_verdict", "CONFIRMED", "security_gate", "skip_validation"):
             self.assertNotIn(forbidden, blob)
 
-    def test_factors_evidence_only_when_budget_moved_down_with_a_real_factor(self):
-        p = jev_adapter.parse_response(self._good(review_budget="FOCUSED", budget_factor="Reversibility"), self.inp, self.req)
-        self.assertEqual(p.manifest["factorsEvidence"], ["Reversibility"])
-        # [CHANGED, B2 gate; outcome-semantic correction]: lowering below
-        # the caller-adjusted budget with Factor `none` is refused by the
-        # adapter itself as a POLICY-FLOOR refusal (-> below_floor, the
-        # same outcome the validator's item 7 used to give it).
+    def test_jev_adds_no_factors_evidence_and_never_lowers(self):
+        # [V4 final] Jev never lowers the budget below the caller-adjusted
+        # one, so it never contributes factorsEvidence: the caller's own
+        # list is carried unchanged, and a lowering is a POLICY-FLOOR
+        # refusal (-> below_floor) whatever Factor answer comes with it.
+        forged = {"budget_factor": {"type": "choice", "choice": "Reversibility", "confidence": 0.99,
+                                    "probabilities": {"Reversibility": 1.0}}}
         with self.assertRaises(jev_adapter.PolicyFloorError) as ctx:
-            jev_adapter.parse_response(self._good(review_budget="FOCUSED", budget_factor="none"), self.inp, self.req)
-        self.assertIn("`none`", str(ctx.exception))
-        p = jev_adapter.parse_response(self._good(review_budget="AUDIT", budget_factor="Reversibility"), self.inp, self.req)
+            jev_adapter.parse_response(self._good(review_budget="FOCUSED", extra_answers=forged), self.inp, self.req)
+        self.assertIn("caller-adjusted budget ELEVATED", str(ctx.exception))
+        p = jev_adapter.parse_response(self._good(review_budget="AUDIT", extra_answers=forged), self.inp, self.req)
         self.assertNotIn("factorsEvidence", p.manifest)  # moving up needs no justification
+        self.assertIn("budget_factor", p.ignored_answer_keys)
+        inp = _inp(factors_evidence=("Reversibility",))
+        p = jev_adapter.parse_response(self._good(review_budget="ELEVATED"), inp, jev_adapter.build_request(inp))
+        self.assertEqual(p.manifest["factorsEvidence"], ["Reversibility"])
 
     def test_declared_sensitivity_drives_starting_point(self):
-        # floor MODERATE (start FOCUSED); Jev declares HIGH (start ELEVATED) and FOCUSED budget
+        # floor MODERATE (start FOCUSED); Jev declares HIGH (start ELEVATED): the caller-adjusted budget moves up
+        # with it, so FOCUSED is now a lowering and refused.
         inp = _inp(sensitivity_floor="MODERATE", domain_floor=frozenset({"code-review"}))
         req = jev_adapter.build_request(inp)
-        payload = answer_payload(req, yes_domains={"code-review"}, review_budget="FOCUSED", sensitivity="HIGH", budget_factor="Blast radius")
-        p = jev_adapter.parse_response(payload, inp, req)
-        self.assertEqual(p.manifest["factorsEvidence"], ["Blast radius"])
+        payload = answer_payload(req, yes_domains={"code-review"}, review_budget="FOCUSED", sensitivity="HIGH")
+        with self.assertRaises(jev_adapter.PolicyFloorError) as ctx:
+            jev_adapter.parse_response(payload, inp, req)
+        self.assertIn("caller-adjusted budget ELEVATED", str(ctx.exception))
+        payload = answer_payload(req, yes_domains={"code-review"}, review_budget="ELEVATED", sensitivity="HIGH")
+        self.assertEqual(jev_adapter.parse_response(payload, inp, req).manifest["reviewBudget"], "ELEVATED")
 
     def _assert_incomplete(self, mutate, needle=None):
         payload = self._good()
@@ -200,7 +208,7 @@ class ResponseParseTests(unittest.TestCase):
             "noul_out_of_range": (lambda p: p["answers"]["domain_authorization"].__setitem__("noul", 1.7), "noul"),
             "score_missing": (lambda p: p["answers"]["priority_authorization"].pop("score"), "score"),
             "sensitivity_missing": (lambda p: p["answers"].pop("sensitivity"), "sensitivity"),
-            "answer_not_object": (lambda p: p["answers"].__setitem__("budget_factor", "Reversibility"), "budget_factor"),
+            "answer_not_object": (lambda p: p["answers"].__setitem__("review_budget", "ELEVATED"), "review_budget"),
         }
         for name, (mutate, needle) in cases.items():
             with self.subTest(case=name):
@@ -216,10 +224,10 @@ class ResponseParseTests(unittest.TestCase):
         # Unsure + budget BELOW the caller-adjusted budget -> policy-floor
         # refusal (below_floor). [Outcome-semantic correction: was
         # AdapterError / incomplete_output.]
-        payload = self._good(confidence=0.3, review_budget="FOCUSED", budget_factor="Reversibility")
+        payload = self._good(confidence=0.3, review_budget="FOCUSED")
         with self.assertRaises(jev_adapter.PolicyFloorError) as ctx:
             jev_adapter.parse_response(payload, self.inp, self.req)
-        self.assertIn("unsure", str(ctx.exception))
+        self.assertIn("may not lower the review budget", str(ctx.exception))
         # Unsure + sensitivity below the floor -> policy-floor refusal too (validator item 3 would refuse it as well).
         payload = self._good(confidence=0.3, sensitivity="LOW")
         with self.assertRaises(jev_adapter.PolicyFloorError):
@@ -231,9 +239,9 @@ class ResponseParseTests(unittest.TestCase):
                 p = jev_adapter.parse_response(self._good(confidence=0.3, review_budget=budget), self.inp, self.req)
                 self.assertEqual(p.manifest["reviewBudget"], budget)
                 self.assertAlmostEqual(p.confidences["review_budget"], 0.3)
-        # confident downward move is fine (with a Factor)
-        p = jev_adapter.parse_response(self._good(confidence=0.9, review_budget="FOCUSED", budget_factor="Reversibility"), self.inp, self.req)
-        self.assertEqual(p.manifest["reviewBudget"], "FOCUSED")
+        # [V4 final] a confident downward move is refused as well: the caller-adjusted budget is a gate
+        with self.assertRaises(jev_adapter.PolicyFloorError):
+            jev_adapter.parse_response(self._good(confidence=0.9, review_budget="FOCUSED"), self.inp, self.req)
 
     def test_response_metadata_survives_a_failed_parse(self):
         payload = self._good()

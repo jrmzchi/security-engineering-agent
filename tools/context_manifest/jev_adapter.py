@@ -10,10 +10,12 @@ Jev does not emit a Context Manifest. It answers typed questions
                             the manifest fields Jev is PERMITTED to
                             influence (v4-design.md section 4.2 / 5):
                             sensitivity (TARGETED), domains (as a floor
-                            superset), reviewBudget, priorityOrder,
-                            intelligenceConsulted (only records the caller
-                            already proved reusable), and the review-budget
-                            Factor that justifies a downward budget move.
+                            superset), reviewBudget (never below the
+                            caller-adjusted budget: a gate, see
+                            MIN_CONFIDENCE_TO_REDUCE_SCRUTINY), priorityOrder,
+                            and intelligenceConsulted (only records the
+                            caller already proved reusable; the
+                            orchestrator passes none in this release).
   parse_response(...)    -> a manifest CANDIDATE dict, or raises one
                             of two DIFFERENT errors:
                             AdapterError -- OUTPUT COMPLETENESS: the
@@ -80,40 +82,25 @@ from .producer import _auto_scanner_selection
 # `budget.compute_review_budget(review_mode, <sensitivity the candidate
 # declares>, caller factor_adjustment)`; when the candidate declares the
 # floor sensitivity (the common case) this is exactly the budget the
-# built-in producer would emit. Jev may RAISE the budget freely. Jev may
-# LOWER it below the caller-adjusted budget only when BOTH its
-# review_budget Choice AND its budget_factor Choice have confidence
-# >= this threshold (0.5 itself passes) AND it names a real Factor (not
-# `none`); otherwise the candidate is refused WHOLE as below_floor
-# (PolicyFloorError -- the output is complete; it is below the effective
-# floor) and the built-in manifest, carrying the caller-adjusted budget,
-# is used; the one field is never clamped. [CORRECTED, outcome-semantic
-# correction after close-out: this was first mapped to incomplete_output,
-# which is for output-contract failures only.] A
-# lowering that passes this gate is still subject to the unchanged,
-# producer-independent validator (item 7 legal range + factorsEvidence,
-# item 5 domain floor incl. DEEP's Group-1 mandatory activities).
-# `factor_adjustment` is caller input only: Jev is never asked for it and
-# an answer keyed by it is ignored like any other unasked answer.
+# built-in producer would emit. Jev may RAISE the budget freely.
+# [CHANGED, V4 final, user decision on B4 security review open point A]
+# The caller-adjusted budget is a GATE: a reviewBudget below it refuses
+# the candidate WHOLE as below_floor (PolicyFloorError -- the output is
+# complete; it is below the effective floor) and the built-in manifest,
+# carrying the caller-adjusted budget, is used; the one field is never
+# clamped. Nothing Jev reports exempts it: not its confidence, not a
+# named Factor. (Before, a lowering passed when both the budget Choice
+# and a separate `budget_factor` Choice had confidence >= 0.5 and named a
+# Factor, so a compromised or wrong Jev could take a DEEP review from
+# AUDIT down to MINIMAL; the `budget_factor` question is gone.) Lowering
+# the budget is the caller's own Factors reasoning, `factor_adjustment`:
+# caller input only, which Jev is never asked for, and an answer keyed by
+# it is ignored like any other unasked answer. [CORRECTED, outcome-
+# semantic correction after close-out: a budget refusal was first mapped
+# to incomplete_output, which is for output-contract failures only.]
 MIN_CONFIDENCE_TO_REDUCE_SCRUTINY = 0.5
 # A Noul is a probability of "yes"; this is the decision threshold.
 NOUL_YES_THRESHOLD = 0.5
-
-# plays/review-budget.md's Factors -- the vocabulary Jev must pick from
-# when justifying a DOWNWARD budget move (validator item 7 requires
-# recorded factorsEvidence for that). "none" is the explicit no-match
-# option the docs recommend; if chosen while the budget moved down, the
-# candidate will (correctly) fail item 7 and fall back.
-BUDGET_FACTORS = (
-    "External exposure",
-    "Attacker control",
-    "Privilege",
-    "Data sensitivity",
-    "Blast radius",
-    "Reversibility",
-    "Changed attack-surface centrality",
-)
-FACTOR_NONE = "none"
 
 _LEVEL_DESCRIPTIONS = {
     "MINIMAL": "lightweight check only; the change cannot plausibly touch a security boundary",
@@ -330,18 +317,10 @@ def build_request(inp: AllowedInput) -> JevRequest:
             "How much review effort does this change justify? The answer must lie within "
             "`deterministic_floor.review_budget_legal_range`; the starting point is "
             "`deterministic_floor.review_budget_starting_point`, and the caller's own Factors analysis already "
-            "concluded `deterministic_floor.review_budget_caller_adjusted`. Choosing a lower level than that "
-            "conclusion requires a clear Factor; choosing a higher level is always allowed."
+            "concluded `deterministic_floor.review_budget_caller_adjusted`. The answer must not be lower than "
+            "that conclusion; choosing a higher level is always allowed."
         ),
         "criteria": {level: _LEVEL_DESCRIPTIONS[level] for level in budget_mod.LEVELS},
-    }
-    questions["budget_factor"] = {
-        "type": "choice",
-        "instructions": (
-            "Which review-budget Factor most justifies your review_budget choice? Choose `none` if no Factor "
-            "supports moving below `deterministic_floor.review_budget_caller_adjusted`."
-        ),
-        "criteria": {**{f: None for f in BUDGET_FACTORS}, FACTOR_NONE: "no Factor supports a lower budget"},
     }
     for r in records:
         questions[f"reuse_{r.record_id}"] = {
@@ -475,32 +454,20 @@ def parse_response(
 
     review_budget, conf = _choice(answers, "review_budget", request.questions["review_budget"]["criteria"])
     confidences["review_budget"] = conf
-    factor, factor_conf = _choice(answers, "budget_factor", request.questions["budget_factor"]["criteria"])
-    confidences["budget_factor"] = factor_conf
 
-    # The budget gate (see MIN_CONFIDENCE_TO_REDUCE_SCRUTINY). The
+    # The budget gate (see MIN_CONFIDENCE_TO_REDUCE_SCRUTINY): never below
+    # the caller-adjusted budget, whatever Jev's confidence. The
     # reference is keyed off the DECLARED sensitivity (what the
     # validator's item 7 uses), not the floor -- Jev may lawfully declare
     # a higher sensitivity than the floor, which moves the starting point
     # and therefore the caller-adjusted budget up with it.
     budget_sensitivity = sensitivity if inp.review_mode == "TARGETED" else None
     reference = _caller_adjusted_budget(inp.review_mode, budget_sensitivity, inp.factor_adjustment)
-    lowered = budget_mod.level_index(review_budget) < budget_mod.level_index(reference)
-    if lowered:
-        if conf < MIN_CONFIDENCE_TO_REDUCE_SCRUTINY:
-            policy_refusals.append(
-                f"model unsure (review_budget confidence {conf!r} < {MIN_CONFIDENCE_TO_REDUCE_SCRUTINY}) while "
-                f"lowering reviewBudget {review_budget} below the caller-adjusted budget {reference}; an unsure answer may not reduce scrutiny"
-            )
-        if factor == FACTOR_NONE:
-            policy_refusals.append(
-                f"reviewBudget {review_budget} lowered below the caller-adjusted budget {reference} with budget_factor `none`"
-            )
-        elif factor_conf < MIN_CONFIDENCE_TO_REDUCE_SCRUTINY:
-            policy_refusals.append(
-                f"model unsure (budget_factor confidence {factor_conf!r} < {MIN_CONFIDENCE_TO_REDUCE_SCRUTINY}) "
-                f"about the Factor justifying reviewBudget {review_budget} below the caller-adjusted budget {reference}"
-            )
+    if budget_mod.level_index(review_budget) < budget_mod.level_index(reference):
+        policy_refusals.append(
+            f"reviewBudget {review_budget} is below the caller-adjusted budget {reference}; Jev may not lower the "
+            f"review budget (its confidence {conf!r} does not change that)"
+        )
 
     records = _dedupe_records(inp.reusable_records)
     consulted = [
@@ -548,14 +515,11 @@ def parse_response(
             "feedbackRecordsConsulted": consulted,
         }
     # factorsEvidence: the caller's own evidence (the same list the
-    # built-in producer records), plus Jev's Factor when -- and only
-    # when -- Jev lowered the budget below the caller's conclusion (the
-    # gate above guarantees that Factor is real and confident). If the
-    # result is below the starting point with no evidence at all,
+    # built-in producer records). Jev never lowers the budget below the
+    # caller's conclusion (the gate above), so it has no evidence to add.
+    # If the result is below the starting point with no evidence at all,
     # validator item 7 rejects it (below_floor), the honest result.
     evidence = list(inp.factors_evidence)
-    if lowered and factor not in evidence:
-        evidence.append(factor)
     if evidence:
         manifest["factorsEvidence"] = evidence
 

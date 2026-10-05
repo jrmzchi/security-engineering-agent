@@ -12,11 +12,20 @@ the only place a shared rule can live without breaking either
 guarantee. Standard library only.
 
 This is a DISCLOSED HEURISTIC, not a guarantee: it catches the common
-accidental shapes (a real-looking AWS key, a PEM block, an inline
+accidental shapes (a real-looking AWS key, a GitHub or Slack token, a
+JWT, an Azure `AccountKey=`, a PEM or PGP private key block, an inline
 `key: "..."` / `password=...` assignment with a long value) and will
 miss a secret in an unrecognized shape. Its job is a cheap fail-closed
 backstop -- a caller must never treat "returned False" as proof a value
-is safe.
+is safe, and a field sent to Jev must still carry only minimum decision
+data (skills/security-review/SKILL.md step 1).
+
+[V4 final, B4 security review open point B] The GitHub, Slack, JWT,
+`AccountKey` and PGP shapes were added. The JWT header is bounded to
+4,096 characters: unbounded, a long run of `eyJ` with no dot made the
+search quadratic (144 KB took about 7 s), because every `eyJ` start
+re-scanned the rest of the run. A JWT whose header is longer is missed
+by this pattern; that is part of the disclosed heuristic.
 """
 
 from __future__ import annotations
@@ -26,7 +35,16 @@ from typing import Any, Iterator, Mapping, Sequence, Tuple
 
 SECRET_PATTERNS = (
     re.compile(r"AKIA[0-9A-Z]{16}"),                       # AWS access key id
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),     # PEM private key
+    # PEM private key (RSA, EC, OPENSSH, ENCRYPTED, ...) and the PGP
+    # `PRIVATE KEY BLOCK` armor.
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{30}"),             # GitHub token (ghp_, gho_, ghu_, ghs_, ghr_)
+    re.compile(r"github_pat_[A-Za-z0-9_]{22}"),            # GitHub fine-grained token
+    re.compile(r"xox[abposr]-[A-Za-z0-9-]{10}"),           # Slack token (xoxb-, xoxp-, ...)
+    # JWT: a base64url header that starts with `{"` (eyJ), a payload and
+    # a signature, dot-separated.
+    re.compile(r"eyJ[A-Za-z0-9_-]{5,4096}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5}"),
+    re.compile(r"(?i)(?:Account|SharedAccess)Key\s*=\s*[A-Za-z0-9+/]{20}"),  # Azure connection-string key
     # `\b` is defined relative to `\w`, which includes `_`, so a leading
     # `\bsecret\b` could never match inside "client_secret" -- the exact
     # snake_case shape most config/env-style secrets use; no leading

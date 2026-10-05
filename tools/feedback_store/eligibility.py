@@ -14,10 +14,21 @@ real: apply the fail-closed default when that judgment is absent or
 `None` (ambiguous/unknown), and never silently treat "the caller didn't
 say" as a pass.
 
-`decide_reuse()` always evaluates all four checks (a)/(b)/(c)/(d) and
-reports EVERY failing one -- an already-failing check is never used as
-an excuse to skip evaluating the others, per explicit instruction ("不
-得因前三項通過就跳過第四項").
+`_evaluate_reuse_conditions()` always evaluates all four checks
+(a)/(b)/(c)/(d) and reports EVERY failing one -- an already-failing
+check is never used as an excuse to skip evaluating the others, per
+explicit instruction ("不得因前三項通過就跳過第四項").
+
+[V4 final] **Evidence Reuse is not provided in this release.** The
+public `decide_reuse()` returns NOT reusable for every record, without
+reading it. A record in `.security/feedback.json` is repository data
+with no verifiable origin: anyone who can commit to the repository can
+write a REJECTED record that matches a real vulnerability. No flag,
+argument or environment variable turns reuse on; providing it again
+needs a code change and a trust model in which a record's origin can be
+verified. `_evaluate_reuse_conditions()` keeps the checks themselves,
+and their tests, for that future design; no procedure of this release
+calls it.
 """
 
 from __future__ import annotations
@@ -43,6 +54,8 @@ REASON_INVALIDATION_CONDITION_UNKNOWN = "INVALIDATION_CONDITION_UNKNOWN"
 REASON_DEPENDENCY_CHANGED = "DEPENDENCY_CHANGED"
 REASON_HOP_CONTROL_NOT_CONFIRMED = "HOP_CONTROL_NOT_CONFIRMED"
 REASON_REUSE_COUNT_THRESHOLD_HIT = "REUSE_COUNT_THRESHOLD_HIT"
+# [V4 final] The one reason `decide_reuse()` gives in this release.
+REASON_EVIDENCE_REUSE_NOT_PROVIDED = "EVIDENCE_REUSE_NOT_PROVIDED"
 
 # `context-manifest-schema.md` section 5.1's own "[PROPOSED placeholder]
 # 20, tunable" -- forces one full re-derivation after this many
@@ -187,7 +200,32 @@ def decide_reuse(
     changed_files: Iterable[str],
     hop_controls_confirmed: Mapping[str, Optional[bool]],
 ) -> ReuseDecision:
-    """Full reuse decision for one (candidate, record) pair: identity
+    """[V4 final] Always NOT reusable: Evidence Reuse is not provided in
+    this release (see the module docstring). The record and the caller's
+    verdicts are not read, so nothing in a record -- `validatedBy`,
+    status, a matching occurrence identity -- can lead to a skipped
+    validation or a dropped finding. The candidate goes through full
+    validation, exactly as if no record existed."""
+    return ReuseDecision(reusable=False, reasons=[REASON_EVIDENCE_REUSE_NOT_PROVIDED])
+
+
+def _evaluate_reuse_conditions(
+    *,
+    record: Mapping,
+    candidate_category: str,
+    candidate_evidence_path: str,
+    candidate_reachability_path,
+    candidate_trace_confidence: str,
+    pattern_and_scope_match: Optional[bool],
+    known_condition_states: Mapping[str, Optional[bool]],
+    changed_files: Iterable[str],
+    hop_controls_confirmed: Mapping[str, Optional[bool]],
+) -> ReuseDecision:
+    """[V4 final] The checks a future, trusted Evidence Reuse would apply.
+    No procedure of this release calls this; `decide_reuse()` refuses
+    every record. Kept, with its tests, for that design.
+
+    Full reuse decision for one (candidate, record) pair: identity
     precondition first (schema section 5.1's "(i)/(ii)/(iii)"), then
     -- only if identity holds -- checks (a)-(d), ALL evaluated and ALL
     reported, never short-circuited after the first failure.

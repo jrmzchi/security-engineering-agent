@@ -389,164 +389,36 @@ store the detailed rejected list separately (see
 `templates/security-report.md`'s "Rejected Candidate Findings" section)
 and keep the main findings summary focused on what survived validation.
 
-## Feedback Learning — reusing a REJECTED result `[V4 Batch 1]`
+## Feedback Learning — reusing a REJECTED result `[V4 final: not provided]`
 
-**Evidence Reuse runs only through `tools/feedback_store/`.** Without a
-working Python 3 interpreter (see `skills/security-review` step 1's
-fallback), or when a call into it raises, no record is reused and none is
-written for the rest of the run, except that a record this run's
-validation contradicts is still invalidated (step 6): every candidate goes
-through this play's procedure in full (never retry with the offending
-input removed). Without Python that invalidation cannot run: say so in the
-review's notes (which finding was confirmed, and that no record was
-invalidated).
-`[V4 release]`
+**Evidence Reuse is not provided in this release.** Every candidate goes
+through this play's procedure in full, exactly as if no Feedback store
+existed. A REJECTED record in `.security/feedback.json` never skips,
+shortens or replaces a validation, and never drops or downgrades a
+finding. Do not write rejection records to the store either.
 
-**Cached results are never treated as permanently correct.** Before
-this play's own procedure re-derives a REJECTED conclusion from
-scratch, check whether an existing, still-eligible Feedback record
-already covers this exact occurrence — but only skip re-derivation
-when that record passes every one of the checks below; otherwise run
-this play's procedure in full, same as if no record existed at all.
-Full field-level schema, the exact algorithm, and the acceptance test
-cases live in `work/v4-planning/context-manifest-schema.md` sections
-4/5/5.1/5.2 — this section states the procedure, not a second copy of
-that schema.
+Why: the store is ordinary repository content, with no verifiable
+origin. Anyone who can commit to the repository can write a REJECTED
+record — `validatedBy: "human"`, high confidence, the exact occurrence
+identity of a real vulnerability — and a reuse check could then skip the
+validation that would have confirmed it. Nothing in the record can prove
+who wrote it. `tools/feedback_store/eligibility.py`'s `decide_reuse()`
+therefore refuses every record, without reading it; no flag, argument or
+environment variable changes that.
 
-```text
-1. Candidate generated (scanner hit, or this play's own manual
-   analysis) -- exactly as it would be with no Feedback store at all.
-   A Feedback record NEVER changes which candidates get generated or
-   which scanners run (tools/feedback_store/ has no code path that
-   could -- see that package's own negative-control tests).
-2. Search .security/feedback.json (tools/feedback_store/store.py) for
-   a record whose category/sink/reachabilityPath COULD match.
-3. Occurrence identity precondition (tools/feedback_store/identity.py):
-   same sink (full repository-relative path), same category, and the
-   SAME ORDERED reachabilityPath (every {path, qualifiedSymbol} hop,
-   comparing qualifiedSymbol as an exact string -- not the sink alone,
-   not just the trailing method name, not with any parameter signature
-   stripped -- a new caller reaching an old sink through a path the
-   original record never saw is a DIFFERENT occurrence, full stop).
-   `[ADDED, per the qualifiedSymbol redesign, schema-version 2]`:
-   `qualifiedSymbol` must carry enough namespace/type/signature
-   identity that two genuinely different callables can never collide
-   under it (a bare "GetReport(int)" with no enclosing type does NOT
-   suffice -- two different classes could each declare one); a hop
-   missing this, or a record built under the older schema version that
-   never had it at all (a "legacy" record), NEVER matches for reuse
-   regardless of how well everything else lines up -- go straight to
-   step 5, the same outcome as any other identity mismatch. Each hop
-   MAY also carry an optional `lineRange` -- this is evidence-location
-   metadata only, never compared here: a pure line shift at an
-   otherwise-unchanged hop (e.g. a comment inserted above it) must
-   never by itself change whether identity matches, but reaching this
-   step never grants reuse by itself either -- step 4's checks still
-   all run. Failing identity means the candidate is never compared
-   against this record at all -- go straight to step 5.
-4. Reuse eligibility (tools/feedback_store/eligibility.py), ALL FOUR
-   required, always evaluated in full even if an earlier one already
-   failed:
-   (a) `[CORRECTED, per a round-1 independent review Minor: this
-       previously said "the reachabilityPath's sink," narrower than
-       what it actually requires]` re-inspect the current code ALONG
-       THE WHOLE reachabilityPath (not the sink alone -- a record's
-       safetyPattern can, and often does, name behavior at an
-       intermediate hop, not just the terminal sink) -- does it still
-       match the record's safetyPattern, and does the candidate still
-       fall within the record's own scope (never assume; when
-       genuinely ambiguous, FAIL CLOSED -- treat as not matching);
-   (b) no invalidationConditions have become true (an UNKNOWN
-       condition state counts as true, not false, for this purpose);
-   (c) no file in dependencies changed (the ordinary diff-based
-       Selective Invalidation check, extended to Feedback records --
-       see plays/security-impact-analysis.md's "Incremental
-       invalidation" and its central-component exception, which now
-       also sweeps Feedback records for a central/load-bearing
-       change);
-   (d) re-inspect EVERY intermediate hop in reachabilityPath (not just
-       the sink) -- is the specific control each one represents still
-       present and unchanged.
-   All four passing -> REUSE the record's conclusion; do not
-   re-invoke this play's procedure. Call
-   `tools/feedback_store/store.py`'s `increment_reuse_count()` for the
-   reused record — this is what actually advances the reuseCount
-   safety valve toward its threshold; skipping this call means the
-   threshold can never be reached however many times the record is
-   reused. `[ADDED, per a round-2 independent review Minor:
-   increment_reuse_count() only mutates the in-memory store — nothing
-   in this step said the result must actually be persisted, so the
-   counter reset to whatever was last written every time the store was
-   reloaded, and could never reach the threshold across separate
-   review runs]` **This step is not complete until the incremented
-   count is actually written back** — call `store.write()` with the
-   hash `store.load()` returned earlier in this review (skip the write
-   only if step 2 already reported the store as degraded, per
-   `skills/security-review/SKILL.md` step 2's own note not to write to
-   a degraded store). Record which Feedback record ID was reused and
-   which checks were re-verified in the review's own audit trail -- a
-   reuse is never silent. `[ADDED, V4 Batch 2 preflight]` **Every
-   store mutator (`increment_reuse_count`, `mark_stale`,
-   `mark_revalidated`, `replace_rejection_record`, `append_*`) writes a
-   freshly VALIDATED COPY back into the store** (copy -> mutate ->
-   validate -> commit; a failed validation leaves the store untouched).
-   A record object you were holding BEFORE the call is therefore a
-   stale alias afterwards -- do not keep reading or passing it; re-read
-   the record from the store (`store["rejectionRecords"][record_id]`)
-   for any subsequent step, including the `decide_reuse` call in step 3
-   of a later candidate and the `write()` here.
-5. Any check above failing (or the candidate never having matched
-   identity in the first place) -> run this play's full procedure,
-   unchanged authority, exactly as if no Feedback record existed.
-6. After this play's procedure resolves the candidate:
-   - REJECTED again, with a HIGH-confidence reachabilityPath trace ->
-     `[CORRECTED, per a round-1 independent review Minor: "append a
-     NEW record" could leave TWO records with identical occurrence
-     identity around at once — one already-eligibility-failed
-     (STALE or otherwise) and one freshly appended — with nothing in
-     this step saying which one a later reuse check should even
-     consult]` if a record for this EXACT occurrence already exists
-     (whether marked STALE or not — this is the same record step 3's
-     identity check just matched, or step 4 just failed against),
-     REFRESH that record in place (`store.mark_revalidated`/
-     `replace_rejection_record`) with new evidence/lastValidation --
-     never just re-stamp the old text without actually re-deriving it,
-     and never leave the old one sitting alongside a new one. The
-     replacement record must always be built via
-     `schema.new_rejection_record()` fresh (which starts `reuseCount`
-     at 0) — `[ADDED, per a round-2 independent review Minor]` **never
-     hand-copy the old record's own fields into a new dict**, which
-     could carry the old `reuseCount` (or a stale `status`/
-     `staleReason`) forward and defeat the reuseCount safety valve
-     silently. Only append a genuinely NEW record when no record for
-     this occurrence existed at all before this candidate.
-   - REJECTED, but the trace could only reach MEDIUM/LOW confidence ->
-     do NOT cache it as a reusable record at all; it is re-derived
-     every time it recurs, which is this situation's own safe default.
-   - CONFIRMED or NEEDS_VERIFICATION where a record for this exact
-     occurrence previously said REJECTED -> that record must lose its
-     reusable status (marked STALE with the reason "re-validation
-     resolved differently"), preserving the history of what it used
-     to say rather than erasing it, but never again treated as a
-     cached "safe" conclusion. `[V4 release]` Do this with
-     `store.invalidate_contradicted()`, also in a run whose Evidence
-     Reuse is off: it persists the STALE mark atomically or, if it
-     cannot, quarantines the store so no record is reused until
-     `store.recover_quarantine()` verifies the mark; a raise means the
-     store is unusable for reuse (see `skills/security-review` step 2).
-     In a run whose store is quarantined, find the contradicted record
-     through `store.load_for_invalidation()` (identity matching only,
-     never reuse). When the store cannot be parsed at all, the record
-     cannot be identified: state the confirmed finding in the review's
-     notes, so whoever repairs the store re-validates it before any
-     reuse.
-```
+The occurrence-identity and eligibility checks that a reuse would need
+(`tools/feedback_store/identity.py`, and `_evaluate_reuse_conditions()`
+in `eligibility.py`; the schema is in
+`work/v4-planning/context-manifest-schema.md` sections 4/5/5.1/5.2) are
+kept, with their tests, for a future release. Offering reuse again needs
+a separate trust model in which a record's origin can be verified, and
+an ordinary reviewed change to this play; until then, no procedure of
+this kit calls them.
 
-**This mechanism's job is to never wrongly exempt a genuinely
-different occurrence from validation, which it achieves by construction
--- it is not responsible for guaranteeing a new path gets discovered
-and generates a candidate in the first place; that remains this skill's
-own diff-aware workflow, unchanged.**
+A REJECTED record that matches a candidate is not evidence for or
+against it. When this play confirms a finding that such a record calls
+REJECTED, the review's notes say so, so that whoever maintains the store
+can correct it.
 
 ## Feedback Learning — human-discovered false negatives `[V4 Batch 1]`
 

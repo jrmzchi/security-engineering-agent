@@ -200,23 +200,26 @@ class NewBatch3CasesTests(unittest.TestCase):
 
     def test_jev_manifest_explicit_mode_is_bounded_by_the_entry_point(self):
         # the Jev level is Jev's own choice (it is NOT computed by the entry point), accepted only inside the
-        # entry point's legal range -- for an explicit mode the range is uncapped, so any level is accepted
-        for chosen, factor in (("FOCUSED", "none"), ("AUDIT", "none"), ("MINIMAL", "Attacker control")):
+        # entry point's legal range and [V4 final] never below the caller-adjusted budget (here the entry point's
+        # FOCUSED): for an explicit mode the range is uncapped, so any level at or above it is accepted
+        entry = budget.compute_review_budget("STANDARD", None)                                          # FOCUSED
+        for chosen in ("FOCUSED", "ELEVATED", "AUDIT"):
             with self.subTest(chosen=chosen):
-                r = _jev_run(FakeJevClient(responder=_responder(review_budget=chosen, budget_factor=factor, sensitivity=None)), "STANDARD", None)
+                r = _jev_run(FakeJevClient(responder=_responder(review_budget=chosen, sensitivity=None)), "STANDARD", None)
                 self.assertEqual((r.produced_by, r.manifest["reviewBudget"]), ("jev", chosen), r.manifest.get("degradation"))
                 self.assertTrue(budget.is_within_floor("STANDARD", None, chosen))
                 self.assertTrue(r.manifest["validity"]["passed"])
-
-    def test_jev_lowering_needs_a_named_factor_and_stays_inside_the_cap(self):
-        entry = budget.compute_review_budget("TARGETED", "HIGH")                                        # ELEVATED
-        r = _jev_run(FakeJevClient(responder=_responder(review_budget="FOCUSED", budget_factor="none")), "TARGETED", "HIGH")
+        r = _jev_run(FakeJevClient(responder=_responder(review_budget="MINIMAL", sensitivity=None)), "STANDARD", None)
         self.assertEqual((r.produced_by, r.jev_outcome, r.manifest["reviewBudget"]), ("built_in", "below_floor", entry))
-        r2 = _jev_run(FakeJevClient(responder=_responder(review_budget="FOCUSED", budget_factor="Attacker control")), "TARGETED", "HIGH")
-        self.assertEqual((r2.produced_by, r2.manifest["reviewBudget"]), ("jev", "FOCUSED"))               # below the entry point, allowed
-        self.assertTrue(budget.is_within_floor("TARGETED", "HIGH", "FOCUSED"))
-        r3 = _jev_run(FakeJevClient(responder=_responder(review_budget="MINIMAL", budget_factor="Attacker control")), "TARGETED", "HIGH")
-        self.assertEqual((r3.produced_by, r3.manifest["reviewBudget"]), ("built_in", entry))              # outside the cap: refused
+
+    def test_jev_may_not_lower_below_the_entry_point(self):
+        # [V4 final, user decision on the B4 review's open point A] the caller-adjusted budget is a gate
+        entry = budget.compute_review_budget("TARGETED", "HIGH")                                        # ELEVATED
+        for chosen in ("FOCUSED", "MINIMAL"):
+            with self.subTest(chosen=chosen):
+                r = _jev_run(FakeJevClient(responder=_responder(review_budget=chosen)), "TARGETED", "HIGH")
+                self.assertEqual((r.produced_by, r.jev_outcome, r.manifest["reviewBudget"]), ("built_in", "below_floor", entry))
+                self.assertTrue(r.manifest["validity"]["passed"])
 
     def test_degraded_jev_falls_back_to_the_same_entry_point_result(self):
         bad = FakeJevClient(jev_client.ClientResult(outcome=jev_client.INVALID_JSON, status=200, detail="2xx body is not valid JSON"))
