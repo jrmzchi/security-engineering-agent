@@ -105,7 +105,7 @@
   },
   "version": "3.13.15 (tags/v3.13.15:4061bc4, Aug  5 2026, 13:05:39) [MSC v.1944 64 bit (AMD64)]"
  },
- "kitSha256": "93d2037bdf12c33454529a1c6a1e531201307d7d2f16e57d46ea5078068a1447",
+ "kitSha256": "82ca3e5a935f3bbced61675b8d69f75363246ba307abe4e1a690717fe8515b10",
  "nonewf": {
   "base": "nonewf16",
   "casesSha256": "f15e8388eec6d71c09421e527debadf0b07eef06e7bcb27a9dfa33d524b96f6d",
@@ -116,7 +116,7 @@
   }
  },
  "note": "V4 final validation run config (revision 16). Pins only; no local paths.",
- "productCommitAtPinning": "85b8f2b2129e19bdde4e6ce85f06bae04edf4455",
+ "productCommitAtPinning": "0ffb64e1f5b70970c5e303035c177af04df1e75a",
  "roles": {
   "main": {
    "base": "final16",
@@ -137,7 +137,7 @@
  },
  "ru3": {
   "base": "realuse16",
-  "protocolSha256": "2cf9c313af378feabb4a62a400ab06fb39d07c993a455b5288875b0548f4ca9e",
+  "protocolSha256": "f4004ab19f32823a355afaa990eb088ac62efce5279edfc7f80c9216c6cdc6d2",
   "reviewPromptSha256": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
   "targetDigests": {
    "RU-3": "f6be79fe6bf35255e42b721813c29cd321adedc1129d8a7908e484d9ced900f9"
@@ -202,7 +202,7 @@
    "closure.py": "2db925de86be2f703b4f7fea80d6c86c155f6315793fe5dff036aa37197e4e4d",
    "kitcli.py": "4cea30feecf255684240f6bac4dd8921a1f5ff16e38ac1610738ee364d27a34a",
    "nonewf.py": "d85aff9a6c25f7d2e34e0a458f897248604871d3d882b347730c4f429eb12336",
-   "realuse5-protocol.json": "2cf9c313af378feabb4a62a400ab06fb39d07c993a455b5288875b0548f4ca9e",
+   "realuse5-protocol.json": "f4004ab19f32823a355afaa990eb088ac62efce5279edfc7f80c9216c6cdc6d2",
    "realuse5-r5-review-prompt.md": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
    "realuse5.py": "48cd2b0bf7975aa046aeadd4928c8da54d3d8c995c7f39ca9f03da67dbfe72b5",
    "relman.py": "e6d155e898d9104bda4123d73ee39a6ed468364b73334ca801f3b0b5f4de642a",
