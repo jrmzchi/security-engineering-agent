@@ -91,3 +91,21 @@ The deterministic tests already cover the following, all with fakes and no netwo
   - reuse cannot suppress a finding (API level).
 
 No token, cost or accuracy claim is made, and none may be made without a measurement.
+
+## Update 2026-10-08: item 7 removed from the backlog (user decision)
+
+The user decided (2026-10-08) to remove item 7 from the backlog, with this record:
+- **The test.** `tools/feedback_store/tests/test_store.py`,
+  `AtomicWriteAndConcurrencyTests.test_deterministic_serialization_no_diff_from_key_order_alone`. Its name was first
+  captured in the revision-17 mutation baseline.
+- **The cause and how to reproduce it.** `store.write()` stamps `updated` with the current second
+  (`time.gmtime()`). The test wrote two files and compared their bytes, so two writes on either side of a second
+  boundary differed for that reason alone. To reproduce: replace `store.time.gmtime` with a controlled clock that
+  gives 1790000000 to the first write and 1790000001 to the second, and the two files differ; with one second for
+  both, they are identical. Re-checked on 2026-10-08 at `8b3230b`.
+- **The fix** (`7c4bea1`). Both writes use one fixed clock. The assertion (only the key order differs, so the bytes
+  must not) is unchanged, and no sleep or timeout was changed.
+- **Scope: only that test's instability is resolved.** Product behaviour did not change. The 2026-09-23 failure kept
+  no test name and no traceback, so it cannot be shown to have been this test. The other timing-sensitive tests in
+  this row are not shown to be stable by this fix. A future failure still keeps its verbose output and leads to a
+  root-cause analysis, as the row says.

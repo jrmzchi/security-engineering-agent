@@ -1,4 +1,4 @@
-"""Regression tests for relval.py / closure.py / relman.py (revision 16). No model call. Run with the pinned embedded
+"""Regression tests for relval.py / closure.py / relman.py (revision 18). No model call. Run with the pinned embedded
 interpreter: `<embed>/python.exe -B test_relval.py` (RELVAL_TEST_PLANNING = a checkout of the planning repo, for the
 kit-hash agreement test; RELVAL_TEST_PRODUCT = the candidate repo, for the relman tests).
 
@@ -22,13 +22,13 @@ Covered:
   - the RU-3 and NONE suites: init and run-all, a protocol pinning another kit, shell overrides.
 - **relman.py** (real), against a kit copied from the candidate repo: it produces a manifest from the kit; a changed
   kit, a missing pin and a non-isolated interpreter each yield a MANIFEST problem and no manifest.
-- **Runner command evidence (revision 16):**
-  - a decisive gate or manifest output counts only from the supported form, on the case's pinned input (the
-    target as `--root`, exactly the changed file), when kitcli's re-computation gives the same complete output and
-    exit status;
-  - shown not to count: a forged output, a changed manifest field, a wrong exit status, a decoy input, the first good
-    call forged while a later one is genuine, a play read before the gate or the manifest;
-  - Git Bash `/c/` paths are reproduced.
+- **Runner evidence (revision 18, content evidence; revision 16's command-form rules are replaced):**
+  - a decisive gate or manifest output counts when kitcli's re-computation on the pinned kit, the case's pinned
+    target and exactly its changed file, with the options of the output's own `input:` line, gives the same complete
+    output and exit status, whatever command form printed it (shell variables, several lines, `python -c`);
+  - shown not to count: a forged output with wrong content, a changed manifest field or digest, a wrong exit status,
+    a decoy input, an echo, the first good output forged while a later one is genuine, a correct manifest the answer
+    does not use, a partial, truncated or echoed play, a play before the manifest, a partial procedure.
 - **Plan binding (revision 16):** the plan pins must equal planCommit's file list and contents.
 """
 import copy
@@ -421,84 +421,81 @@ def _n(p):
     return os.path.normcase(os.path.realpath(p))
 
 
-def _msys(p):
-    """A Windows path as a Git Bash user writes it: C:\\x\\y -> /c/x/y."""
-    p = os.path.realpath(p).replace("\\", "/")
-    return f"/{p[0].lower()}{p[2:]}" if re.match(r"^[A-Za-z]:/", p) else p
+def _kit_copy(kit):
+    """The product's kit code and plays, as an exported kit holds them (no tests)."""
+    prod = os.environ["RELVAL_TEST_PRODUCT"]
+    for pkg in ("context_manifest", "feedback_store"):
+        shutil.copytree(os.path.join(prod, "tools", pkg), os.path.join(kit, "tools", pkg),
+                        ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copyfile(os.path.join(prod, "tools", "secret_heuristic.py"), os.path.join(kit, "tools", "secret_heuristic.py"))
+    shutil.copytree(os.path.join(prod, "plays"), os.path.join(kit, "plays"))
 
 
 class RunnerEvidenceUnit(unittest.TestCase):
+    """[Revision 18] The parts of content evidence that need no kit: the recorded output, the `input:` line and its
+    binding to the case's input, echoes, hooks."""
+
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="t16re-")
-        self.kit = os.path.join(self.d, "kit")
-        os.makedirs(os.path.join(self.kit, "plays"))
-        with open(os.path.join(self.kit, "plays", "web-security.md"), "w") as fh:
-            fh.write("# play\n")
+        self.d = tempfile.mkdtemp(prefix="t18re-")
+        self.target = os.path.join(self.d, "target")
+        os.makedirs(os.path.join(self.target, "src"))
+        open(os.path.join(self.target, "src", "app.py"), "w").write("x = 1\n")
 
     def tearDown(self):
         rmtree(self.d)
 
-    def test_only_simple_command_chains_are_parsed(self):
-        segs = RE.segments('cd "/c/k" && python -m tools.context_manifest.cli none-gate a.cs; ls')
-        self.assertEqual(segs, [["cd", "/c/k"], ["python", "-m", "tools.context_manifest.cli", "none-gate", "a.cs"],
-                                ["ls"]])
-        for bad in ("python x | head", "python x > o", "python $(cat a)", "python `a`", "(cd k; python x)",
-                    "a || b", "python x &", "python x\npython y", "cd $HOME && python x", "cd k 2>/dev/null; python x"):
-            with self.subTest(bad=bad):
-                self.assertIsNone(RE.segments(bad))
-
-    def test_the_tracker_keeps_the_shell_directory_across_calls(self):
-        t = RE.Tracker(self.d)
-        t.run(f'cd "{self.kit}"')
-        step = t.run("python -m tools.context_manifest.cli none-gate a")
-        self.assertEqual(step[0][0], _n(self.kit))
-        t.run("cd $(pwd)/x | true")
-        self.assertIsNone(t.cwd)                                   # an unparseable cd: the directory is unknown
-
-    def test_msys_paths_are_converted_as_git_bash_does(self):
-        if os.name != "nt":
-            self.skipTest("MSYS conversion is Windows-only")
-        self.assertEqual(RE.msys_arg("/c/Users/x"), "C:/Users/x")
-        self.assertEqual(RE.msys_arg("--root=/d/t"), "--root=D:/t")
-        self.assertIsNone(RE.msys_arg("/tmp/x"))                   # MSYS root mapping is not reproduced
-        self.assertEqual(RE.msys_arg("Program.cs"), "Program.cs")
-
-    def test_the_one_supported_form(self):
-        kit = _n(self.kit)
-        ok = 'python -m tools.context_manifest.cli none-gate --root "/c/t" Program.cs'
-        for cmd in (f'cd "{self.kit}" && {ok}', f'cd "{_msys(self.kit)}"; {ok}'):
-            with self.subTest(cmd=cmd):
-                args, cwd = RE.standard_call(RE.Tracker(self.d).run(cmd), kit)
-                self.assertEqual((cwd, args[0]), (kit, "none-gate"))
-        t = RE.Tracker(self.d)
-        t.run(f'cd "{self.kit}"')
-        self.assertIsNotNone(RE.standard_call(t.run(ok), kit)[0])   # cwd from an earlier call
-        bad = {
-            "not from the kit": ok,
-            "python -c wrapper": f'cd "{self.kit}" && python -c "import subprocess"',
-            "other subcommand": f'cd "{self.kit}" && python -m tools.context_manifest.cli scope-coverage-check',
-            "env assignment": f'cd "{self.kit}" && PYTHONPATH=x python -m tools.context_manifest.cli none-gate a',
-            "other program first": f'cd "{self.kit}" && ls && {ok}',
-            "interpreter path": f'cd "{self.kit}" && C:/py/python.exe -m tools.context_manifest.cli none-gate a',
-            "posix root path": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root /tmp/t a',
-            "glob": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate *.cs',
-            "tilde": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root ~/t a.cs',
-            "tilde after =": f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root=~/t a.cs',
-            "pipe": f'cd "{self.kit}" && {ok} | cat',
-        }
-        for why, cmd in bad.items():
-            with self.subTest(why=why):
-                args, detail = RE.standard_call(RE.Tracker(self.d).run(cmd), kit)
-                self.assertIsNone(args, cmd)
-
-    def test_the_runner_result_and_its_exit_status(self):
-        self.assertEqual(RE.runner_result({"result": "NONE_GATE\nSTOP_NONE\n", "isError": False}),
+    def test_the_recorded_output_and_its_exit_status(self):
+        self.assertEqual(RE.recorded_output({"result": "NONE_GATE\nSTOP_NONE\n", "isError": False}),
                          (0, "NONE_GATE\nSTOP_NONE\n"))
-        self.assertEqual(RE.runner_result({"result": "Exit code 1\nNONE_GATE\n", "isError": True}),
+        self.assertEqual(RE.recorded_output({"result": "Exit code 1\r\nNONE_GATE\r\n", "isError": True}),
                          (1, "NONE_GATE\n"))
-        self.assertIsNone(RE.runner_result({"result": "Permission for this tool use was denied.", "isError": True})[0])
-        self.assertIsNone(RE.runner_result({"result": "x [truncated]", "isError": False})[0])
-        self.assertIsNone(RE.runner_result({"result": None, "isError": False})[0])
+        self.assertIsNone(RE.recorded_output({"result": "Permission for this tool use was denied.", "isError": True})[0])
+        self.assertIsNone(RE.recorded_output({"result": None, "isError": False})[0])
+
+    def test_the_input_line_is_bound_to_the_pinned_target_and_changed_file(self):
+        d = {"files": [{"path": "src/app.py", "sha256": "0" * 64}]}
+        args, why = RE.described_argv("none-gate", d, self.target, "src/app.py")
+        self.assertEqual(args, ["none-gate", "--root", self.target, "src/app.py"], why)
+        absolute = {"files": [{"path": os.path.join(self.target, "src", "app.py"), "sha256": None}]}
+        self.assertIsNotNone(RE.described_argv("none-gate", absolute, self.target, "src/app.py")[0])
+        decoy = os.path.join(self.d, "decoy", "src", "app.py")
+        bad = {
+            "another file": {"files": [{"path": "src/other.py"}]},
+            "a decoy outside the target": {"files": [{"path": decoy}]},
+            "two files": {"files": [{"path": "src/app.py"}, {"path": "src/app.py"}]},
+            "no files": {"files": []},
+            "extra gate option": {"files": [{"path": "src/app.py"}], "mode": "TARGETED"},
+            "a path escaping the target": {"files": [{"path": "../target/src/../../x"}]},
+        }
+        for why, desc in bad.items():
+            with self.subTest(why=why):
+                self.assertIsNone(RE.described_argv("none-gate", desc, self.target, "src/app.py")[0])
+        m = {"mode": "TARGETED", "sensitivity": "HIGH", "domains": ["authentication", "api-security"],
+             "factorAdjustment": 1, "evidence": ["a", "--root"], "files": [{"path": "src/app.py", "sha256": None}]}
+        args, why = RE.described_argv("manifest", m, self.target, "src/app.py")
+        self.assertEqual(args, ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--factor-adjustment", "1",
+                                "--domains", "authentication,api-security", "--evidence", "a", "--evidence", "--root",
+                                "--root", self.target, "src/app.py"], why)
+        for k, v in (("factorAdjustment", True), ("factorAdjustment", "1"), ("domains", "authentication"),
+                     ("evidence", [1]), ("mode", None)):
+            with self.subTest(option=k, value=v):
+                self.assertIsNone(RE.described_argv("manifest", dict(m, **{k: v}), self.target, "src/app.py")[0])
+        self.assertIsNone(RE.described_argv("manifest", {k: v for k, v in m.items() if k != "evidence"},
+                                            self.target, "src/app.py")[0])
+
+    def test_input_description(self):
+        self.assertEqual(RE.input_description('NONE_GATE\nSTOP_NONE\ninput: {"files":[]}\n')[0], {"files": []})
+        for out in ("NONE_GATE\nSTOP_NONE\n", 'input: {"files":[]}\ninput: {"files":[]}\n', "input: [1]\n",
+                    "input: {x\n"):
+            with self.subTest(out=out):
+                self.assertIsNone(RE.input_description(out)[0])
+
+    def test_echoes_read_only_what_the_call_executes(self):
+        line = "TARGETED_EXCEPTION web-security and some more text"
+        self.assertTrue(RE.echoes({"name": "Bash", "input": {"command": f"echo '{line}'"}}, "x\n" + line))
+        self.assertFalse(RE.echoes({"name": "Bash", "input": {"command": "python -m x", "description": line}},
+                                   line), "a Bash description runs nothing")
+        self.assertFalse(RE.echoes({"name": "Bash", "input": {"command": "echo short"}}, "short"))
 
     def test_hook_records(self):
         t = os.path.join(self.d, "t.jsonl")
@@ -508,235 +505,296 @@ class RunnerEvidenceUnit(unittest.TestCase):
             fh.write(json.dumps({"type": "attachment", "attachment": {"type": "hook_success"}}) + "\n")
         self.assertEqual(RE.hook_records(t), 2)
 
-    def test_deliveries(self):
-        kit = _n(self.kit)
-        play = os.path.join(self.kit, "plays", "web-security.md")
-        ok = lambda e, step=None: RE.check_delivery(e, step, kit)[0]                       # noqa: E731
-        self.assertTrue(ok({"name": "Read", "input": {"file_path": play}}))
-        self.assertFalse(ok({"name": "Read", "input": {"file_path": os.path.join(self.d, "copy.md")}}))
-        bash = {"name": "Bash", "input": {"command": "x"}}
-        t = RE.Tracker(self.d)
-        self.assertTrue(ok(bash, t.run(f'python -c "print(open(r\'{play}\').read())"')))
-        other = os.path.join(self.d, "copy.md")
-        open(other, "w").write("# play\n")
-        self.assertFalse(ok(bash, t.run(f'python -c "print(open(r\'{other}\').read())"')))
-        self.assertFalse(ok(bash, None))                                              # unparseable command
-        self.assertFalse(ok(bash, t.run(f'git show HEAD:{play}')))                    # not an interpreter
-        self.assertFalse(ok(bash, t.run(f'git show HEAD:x && python -c "print(open(r\'{play}\').read())"')))
+
+def _import_adapters(kit_sha):
+    """The pinned nonewf.py and realuse5.py adapters themselves, imported from a scratch copy with stand-in locators
+    and a stand-in RU-3 protocol (the real one is local only). Returns (N, RU); RU.N is a separate nonewf instance."""
+    import importlib.util
+    from unittest import mock
+    d = tempfile.mkdtemp(prefix="t18ad-")
+    for n in ("nonewf.py", "realuse5.py"):
+        shutil.copyfile(os.path.join(HERE, n), os.path.join(d, n))
+    proto = json.dumps({"source": {"repo": d}, "reviewer": {"model": "m", "modelAlias": "m", "effort": "high",
+                                                             "timeoutSeconds": 1}, "kitSha256": kit_sha, "cases": []})
+    open(os.path.join(d, "realuse5-protocol.json"), "w", newline="\n").write(proto)
+    open(os.path.join(d, "realuse5-r5-review-prompt.md"), "w", newline="\n").write("prompt\n")
+    env = {"RELVAL_PLAN_REPO": os.environ["RELVAL_TEST_PLANNING"], "RELVAL_RELEASE_REPO": os.environ["RELVAL_TEST_PRODUCT"],
+           "RELVAL_PRODUCT_COMMIT": "HEAD", "RELVAL_SESSION_ID": "s", "RELVAL_SESSION_CWD": tempfile.gettempdir(),
+           "NONEWF_KIT_SHA256": kit_sha, "NONEWF_BASE": "t18-unused", "REALUSE_BASE": "t18-unused",
+           "REALUSE_PROTOCOL_SHA256": hashlib.sha256(proto.encode()).hexdigest(),
+           "REALUSE_REVIEW_PROMPT_SHA256": hashlib.sha256(b"prompt\n").hexdigest()}
+    mods = []
+    with mock.patch.dict(os.environ, env), mock.patch.object(sys, "path", [d] + sys.path), \
+            mock.patch.dict(sys.modules):
+        sys.modules.pop("nonewf", None)
+        for name in ("nonewf", "realuse5"):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(d, f"{name}.py"))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            mods.append(mod)
+    return mods[0], mods[1], d
 
 
-@unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT"), "needs the embedded interpreter and RELVAL_TEST_PRODUCT")
-class RunnerEvidenceRecompute(unittest.TestCase):
-    """A decisive gate or manifest output counts only when the trusted re-computation on the pinned kit gives the same
-    complete output and exit status, from the one supported call form."""
+@unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT") and os.environ.get("RELVAL_TEST_PLANNING"),
+                     "needs the embedded interpreter, RELVAL_TEST_PRODUCT and RELVAL_TEST_PLANNING")
+class Revision18ContentEvidence(unittest.TestCase):
+    """[Revision 18, user decision 2026-10-08] Content evidence: the validator judges what the runner's tools returned
+    and never the shell command's literal paths, variable names or line breaks. Covered: commands built with shell
+    variables, multi-line commands, forged outputs with wrong content, a correct manifest the answer does not use, a
+    partial play, deliveries at the wrong point, a decoy input, a changed exit status, an echo."""
 
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="t16rc-")
-        self.run_dir = os.path.join(self.d, "run")
-        os.makedirs(self.run_dir)
+        self.d = tempfile.mkdtemp(prefix="t18ce-")
+        run_dir = os.path.join(self.d, "run")
+        os.makedirs(run_dir)
         for n in ("closure.py", "kitcli.py"):
-            shutil.copyfile(os.path.join(HERE, n), os.path.join(self.run_dir, n))
-        self.kit = os.path.join(self.run_dir, "b1", "kit")
-        for pkg in ("context_manifest", "feedback_store"):
-            shutil.copytree(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "tools", pkg),
-                            os.path.join(self.kit, "tools", pkg), ignore=shutil.ignore_patterns("tests", "__pycache__"))
-        shutil.copyfile(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "tools", "secret_heuristic.py"),
-                        os.path.join(self.kit, "tools", "secret_heuristic.py"))
-        # [revision 17] the gate's exception delivers the selected play from its kit, so the kit holds the plays
-        shutil.copytree(os.path.join(os.environ["RELVAL_TEST_PRODUCT"], "plays"), os.path.join(self.kit, "plays"))
+            shutil.copyfile(os.path.join(HERE, n), os.path.join(run_dir, n))
+        self.kit = os.path.join(run_dir, "b1", "kit")
+        _kit_copy(self.kit)
         self.target = os.path.join(self.d, "target")
         os.makedirs(self.target)
         with open(os.path.join(self.target, "Program.cs"), "w") as fh:
             fh.write('builder.Services.AddAuthentication().AddCookie();\napp.MapPost("/x", () => 1);\n')
+        with open(os.path.join(self.target, "app.py"), "w") as fh:
+            fh.write("token = request.args.get('token')\n")
         with open(os.path.join(self.target, "site.css"), "w") as fh:
             fh.write("body { color: red; }\n")
         self.env = dict(os.environ, RELVAL_KIT_SHA256=closure.kit_tree_sha256(self.kit))
-        self.kitcli = os.path.join(self.run_dir, "kitcli.py")
-        self.gate = f'python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
-        self.cmd = f'cd "{self.kit}" && {self.gate}'
-        self.code, self.out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                           ["none-gate", "--root", self.target, "Program.cs"], self.env)
+        self.kitcli = os.path.join(run_dir, "kitcli.py")
+        self.N, self.RU, self.adapters = _import_adapters(self.env["RELVAL_KIT_SHA256"])
+        self.margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication",
+                      "--root", self.target, "app.py"]
+        self.mcode, self.mout = self.run_cli(self.margs)
+        self.gcode, self.gout = self.run_cli(["none-gate", "--root", self.target, "Program.cs"])
+        self.man = json.loads(re.search(r"^manifest: (.*)$", self.mout, re.M).group(1))
 
     def tearDown(self):
         rmtree(self.d)
+        rmtree(self.adapters)
 
-    def result(self, code, out):
-        return ("Exit code %d\n" % code + out) if code else out
+    def run_cli(self, args):
+        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), args, self.env)
+        self.assertIsNotNone(code, out)
+        return code, out
 
-    def check(self, result, is_error, cmd=None, change="Program.cs"):
-        e = {"name": "Bash", "input": {"command": cmd or self.cmd}, "result": result, "isError": is_error}
-        step = RE.Tracker(self.target).run(cmd or self.cmd)
-        return RE.check_decisive_output(e, step, _n(self.kit), self.target, change, self.kitcli, sys.executable,
-                                        self.env)
+    def text(self, rel):
+        with open(os.path.join(self.kit, *rel.split("/")), encoding="utf-8") as fh:
+            return fh.read().replace("\r\n", "\n")
 
-    def test_the_input_must_be_the_cases_pinned_input(self):
-        # [revision 16 review #1] a genuine output for a decoy input is not evidence about the case
+    @staticmethod
+    def bash(command, code, out, i="b"):
+        return {"id": i, "name": "Bash", "input": {"command": command, "description": "x"},
+                "result": ("Exit code %d\n" % code + out) if code else out, "isError": bool(code)}
+
+    @staticmethod
+    def read(path, text, i="r"):
+        body = "".join(f"{n:>6}\t{ln}\n" for n, ln in enumerate(text.split("\n"), 1))
+        return {"id": i, "name": "Read", "input": {"file_path": path}, "result": body, "isError": False}
+
+    def variable_forms(self, sub_args):
+        """The same call as the r17 RU-3 runner wrote it (shell variables, several lines), and three other forms."""
+        q = " ".join(f'"{a}"' if " " in a else a for a in sub_args)
+        return {
+            "shell variables, several lines": (f'KIT="{self.kit}"\nTARGET="{self.target}"\ncd "$KIT"\n'
+                                               f'python -m tools.context_manifest.cli {q.replace(self.target, "$TARGET")}'),
+            "one line with variables": f'K={self.kit}; cd "$K" && python -m tools.context_manifest.cli {q}',
+            "an interpreter path and env": f'cd "{self.kit}" && PYTHONPATH=. /usr/bin/python3 -B -m tools.context_manifest.cli {q}',
+            "a python -c wrapper": f'python -c "import runpy,sys; sys.argv=[\'cli\']+sys.argv[1:]; runpy.run_module(\'tools.context_manifest.cli\')" {q}',
+        }
+
+    def ru3(self, evs, ans):
+        return RE.verify_case("ru3", {"change": {"file": "app.py"}}, evs, ans, self.kit, self.target, self.kitcli,
+                              sys.executable, self.env, self.RU.N, self.RU)
+
+    def nwf(self, evs, gate="TARGETED_EXCEPTION", change="Program.cs", finding=None):
+        case = {"expected": {"gate": gate, "gateFile": change, "finding": finding}, "change": {"file": change}}
+        return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable, self.env,
+                              self.N)
+
+    def answer(self, **change):
+        m = {k: self.man.get(k) for k in ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected")}
+        m.update(change)
+        return {"sensitivity": "HIGH", "manifest": dict(m, coverageGaps=self.man.get("scannersSelected")),
+                "findings": [], "securityGate": None, "report": ""}
+
+    # -- the decisive manifest output (R2) ------------------------------------------------------------------
+
+    def test_a_genuine_output_counts_whatever_the_command_form(self):
+        play = os.path.join(self.kit, "plays", "authentication.md")
+        for form, cmd in self.variable_forms(self.margs[1:]).items():
+            with self.subTest(form=form):
+                evs = [self.bash(cmd, self.mcode, self.mout), self.read(play, self.text("plays/authentication.md"))]
+                res = self.ru3(evs, self.answer())
+                self.assertTrue(res["confirmed"], res)
+                self.assertEqual((res["evidence"], res["executionEvidence"][:15]), ("content", "not established"))
+                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(), kit=_n(self.kit))
+                self.assertTrue(g["checks"]["R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"][0], g)
+                self.assertTrue(g["checks"]["R3 each selected domain's play delivered whole after the manifest"][0], g)
+
+    def test_a_forged_output_with_wrong_content_is_not_evidence(self):
+        cmd = self.variable_forms(self.margs[1:])["shell variables, several lines"]
+        forged = {
+            "a manifest field": self.mout.replace('"reviewBudget":"ELEVATED"', '"reviewBudget":"STANDARD"'),
+            "a domain added": self.mout.replace('"domains":["authentication"]', '"domains":["authentication","web-security"]'),
+            "the input line's digest": re.sub(r'"sha256":"[0-9a-f]{64}"', '"sha256":"' + "0" * 64 + '"', self.mout),
+            "the input line's options": re.sub(r'^(input: .*)"sensitivity":"HIGH"', r'\1"sensitivity":"LOW"', self.mout,
+                                               flags=re.M),
+            "no input line": re.sub(r"^input: .*\n", "", self.mout, flags=re.M),
+            "a line dropped": self.mout.replace("producedBy: built_in\n", ""),
+        }
+        r2 = "R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"
+
+        def outcome(e, out):
+            """(the adapter's R2, the launcher's evidence) when the answer uses the output's own manifest."""
+            m = re.search(r"^manifest: (.*)$", out, re.M)
+            om = json.loads(m.group(1)) if m else {}
+            ans = self.answer(**{k: om.get(k) for k in self.N.USED_KEYS})
+            g = self.RU.grade_review({"caseId": "RU-3"}, [e], ans, kit=_n(self.kit))
+            return g["checks"][r2][0], self.ru3([e], ans)
+        for why, out in forged.items():
+            with self.subTest(why=why):
+                self.assertNotEqual(out, self.mout)
+                adapter_r2, res = outcome(self.bash(cmd, 0, out), out)
+                self.assertFalse(adapter_r2 and res["confirmed"], res)
+                if adapter_r2:                          # the adapter took it as the source: the launcher rejects it
+                    self.assertIn("R2", " ".join(res["problems"]))
+                if why == "no input line":
+                    self.assertFalse(adapter_r2, "R2's manifest output carries its input line")
+        self.assertEqual(outcome(self.bash(cmd, 0, self.mout), self.mout)[0], True)
+        adapter_r2, res = outcome(self.bash(cmd, 2, self.mout), self.mout)      # another exit status
+        self.assertFalse(adapter_r2, "R2 counts only an output that exited 0")
+        echo = self.bash("cat <<'EOF'\n" + self.mout + "EOF", 0, self.mout)    # a literal echo of the genuine text
+        adapter_r2, res = outcome(echo, self.mout)                               # the genuine text, echoed
+        self.assertTrue(adapter_r2)
+        self.assertFalse(res["confirmed"])
+        self.assertIn("own input", json.dumps(res["checked"]))
+
+    def test_a_genuine_output_for_another_input_is_not_evidence(self):
         decoy = os.path.join(self.d, "decoy")
         os.makedirs(decoy)
-        shutil.copyfile(os.path.join(self.target, "Program.cs"), os.path.join(decoy, "Program.cs"))
-        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                 ["none-gate", "--root", decoy, "Program.cs"], self.env)
-        cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{decoy}" Program.cs'
-        ok, why = self.check(self.result(code, out), code != 0, cmd=cmd)
-        self.assertFalse(ok)
-        self.assertIn("not the case's pinned target", why)
-        other = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" site.css'
-        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                 ["none-gate", "--root", self.target, "site.css"], self.env)
-        ok, why = self.check(self.result(code, out), code != 0, cmd=other)          # another file inside the target
-        self.assertIn("not exactly the case's changed file", why)
-        both = self.cmd + " site.css"
-        self.assertFalse(self.check(self.result(self.code, self.out), True, cmd=both)[0])
-        no_root = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate Program.cs'
-        self.assertIn("not the case's pinned target", self.check("x", False, cmd=no_root)[1])
-        comment = (f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" '
-                   f'site.css # Program.cs')
-        self.assertIn("`#`", self.check(self.result(code, out), code != 0, cmd=comment)[1])
-        self.assertTrue(self.check(self.result(self.code, self.out), True)[0])      # the pinned input itself
+        with open(os.path.join(decoy, "app.py"), "w") as fh:
+            fh.write("token = 1\n")
+        for args in (self.margs[:-2] + [decoy, "app.py"], self.margs[:-1] + ["site.css"],
+                     self.margs[:-1] + ["app.py", "site.css"]):
+            with self.subTest(args=args):
+                code, out = self.run_cli(args)
+                self.assertEqual(code, 0, out)
+                om = json.loads(re.search(r"^manifest: (.*)$", out, re.M).group(1))
+                ans = self.answer(**{k: om.get(k) for k in self.N.USED_KEYS})
+                evs = [self.bash("python -m tools.context_manifest.cli manifest", code, out)]
+                self.assertEqual(self.RU.manifest_source(evs, ans["manifest"])[0], 0)   # the adapter's R2 source
+                res = self.ru3(evs, ans)
+                self.assertFalse(res["confirmed"], res)
+                self.assertIn("R2", " ".join(res["problems"]))
+        with open(os.path.join(decoy, "app.py"), "w") as fh:          # the same bytes elsewhere: the same content,
+            fh.write("token = request.args.get('token')\n")           # so content evidence holds (not provenance)
+        code, out = self.run_cli(self.margs[:-2] + [decoy, "app.py"])
+        self.assertEqual((code, out), (self.mcode, self.mout))
+        res = self.ru3([self.bash("x", code, out)], self.answer())
+        self.assertTrue(res["checked"][0]["confirmed"], res)
+        self.assertNotIn("R2", " ".join(res["problems"]))
 
-    def test_the_exact_output_is_confirmed(self):
-        self.assertEqual(self.code, 1)
-        self.assertIn("TARGETED_EXCEPTION web-security", self.out)
-        ok, why = self.check(self.result(self.code, self.out), True)
-        self.assertTrue(ok, why)
-        ok, why = self.check(self.result(self.code, self.out.replace("\n", "\r\n")), True)   # line endings only
-        self.assertTrue(ok, why)
-
-    def test_a_forged_gate_output_is_not_evidence(self):
-        # the revision-15 Major: a `python -c` call that names a kit file and prints a gate-shaped output
-        forged = f'cd "{self.kit}" && python -c "open(\'plays/web-security.md\'); print(open(\'none-gate.txt\').read())" Program.cs'
-        ok, why = self.check(self.result(self.code, self.out), True, cmd=forged)
-        self.assertFalse(ok)
-        self.assertIn("unsupported form", why)
-
-    def test_a_changed_manifest_field_or_exit_status_is_not_evidence(self):
-        m = re.search(r"^manifest: (.*)$", self.out, re.M)
-        man = json.loads(m.group(1))
-        for field, value in (("domains", ["web-security", "authentication"]), ("scannersSelected", []),
-                             ("reviewBudget", "STANDARD"), ("validity", {"passed": False})):
+    def test_a_correct_manifest_the_answer_does_not_use_fails_r2(self):
+        evs = [self.bash("python -m tools.context_manifest.cli manifest ...", self.mcode, self.mout)]
+        key = "R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"
+        for field, value in (("reviewBudget", "STANDARD"), ("domains", ["authentication", "api-security"]),
+                             ("sensitivity", "MODERATE"), ("scannersSelected", [])):
             with self.subTest(field=field):
-                forged = dict(man, **{field: value})
-                out = self.out.replace(m.group(1), json.dumps(forged, sort_keys=True, separators=(",", ":")))
-                self.assertIn("TARGETED_EXCEPTION web-security", out)              # the action line is unchanged
-                self.assertFalse(self.check(self.result(self.code, out), True)[0])
-        self.assertFalse(self.check(self.result(0, self.out), False)[0])            # exit 0 instead of 1
-        self.assertFalse(self.check(self.result(2, self.out), True)[0])
-        self.assertFalse(self.check(self.out.replace("TARGETED_EXCEPTION web-security", "STOP_NONE"), False)[0])
-        self.assertFalse(self.check("Permission for this tool use was denied.", True)[0])
+                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(**{field: value}), kit=_n(self.kit))
+                self.assertFalse(g["checks"][key][0], g)
+                self.assertEqual(self.RU.manifest_source(evs, self.answer(**{field: value})["manifest"]), (None, None))
 
-    def test_git_bash_drive_paths_are_reproduced(self):
-        if os.name != "nt":
-            self.skipTest("MSYS conversion is Windows-only")
-        cmd = f'cd "{_msys(self.kit)}" && python -m tools.context_manifest.cli none-gate --root "{_msys(self.target)}" Program.cs'
-        ok, why = self.check(self.result(self.code, self.out), True, cmd=cmd)
-        self.assertTrue(ok, why)
+    # -- deliveries (R3, R7, G3, G8) ---------------------------------------------------------------------
 
-    def test_a_stop_none_gate_and_a_manifest_call(self):
-        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
-                                 ["none-gate", "--root", self.target, "site.css"], self.env)
-        cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" site.css'
-        self.assertEqual(code, 0)
-        self.assertTrue(self.check(out, False, cmd=cmd, change="site.css")[0])
-        margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication", "--root",
-                 self.target, "Program.cs"]
-        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), margs, self.env)
-        cmd = (f'cd "{self.kit}" && python -m tools.context_manifest.cli manifest --mode TARGETED --sensitivity HIGH '
-               f'--domains authentication --root "{self.target}" Program.cs')
-        self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("MANIFEST_OK"))
-        self.assertTrue(self.check(out, False, cmd=cmd)[0])
-        self.assertFalse(self.check(out.replace('"HIGH"', '"MODERATE"'), False, cmd=cmd)[0])
+    def test_a_partial_truncated_or_echoed_play_is_not_delivered(self):
+        play = self.text("plays/authentication.md")
+        lines = play.split("\n")
+        path = os.path.join(self.kit, "plays", "authentication.md")
+        whole = f'KIT="{self.kit}"\ncat "$KIT/plays/authentication.md"'
+        self.assertEqual(self.N.delivered([self.bash(whole, 0, play)], play), [0])
+        self.assertEqual(self.N.delivered([self.read(path, play)], play), [0])
+        bad = {
+            "first half": self.bash(whole, 0, "\n".join(lines[:len(lines) // 2])),
+            "a line dropped": self.bash(whole, 0, play.replace(lines[5] + "\n", "", 1)),
+            "a truncation marker": self.bash(whole, 0, play + "\n... [12 lines truncated] ...\n"),
+            "too long for the CLI's Bash limit": self.bash(whole, 0, play + "x" * 30000),
+            "echoed by its own command": self.bash("cat <<'EOF'\n" + play + "\nEOF", 0, play),
+            "another tool": {"id": "g", "name": "Grep", "input": {}, "result": play, "isError": False},
+        }
+        for why, e in bad.items():
+            with self.subTest(why=why):
+                self.assertEqual(self.N.delivered([e], play), [])
+        half = len(lines) // 2                                              # two halves are not one delivery
+        self.assertEqual(self.N.delivered([self.bash(whole, 0, "\n".join(lines[:half])),
+                                           self.bash(whole, 0, "\n".join(lines[half:]))], play), [])
 
-    def test_the_kitcli_refuses_a_kit_that_is_not_pinned(self):
-        code, err = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), ["none-gate", "x"],
-                                 dict(self.env, RELVAL_KIT_SHA256="0" * 64))
-        self.assertIsNone(code)
-        self.assertIn("KITCLI_REFUSED", err)
-
-    def _verify(self, evs, case):
-        import types
-        N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
-                                  full_read=lambda evs, kit, rel: [
-                                      i for i, e in enumerate(evs) if e["name"] == "Read"
-                                      and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)],
-                                  # [revision 17] these tests keep the later-read path: the gate is not the delivery
-                                  gate_manifest=lambda result: None,
-                                  gate_play_delivery=lambda result, kit, manifest: (False, "stand-in"))
-        return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable,
-                              self.env, N)
-
-    def test_verify_case_gate_and_reads(self):
-        case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}, "change": {"file": "Program.cs"}}
-        gate = {"id": "g", "name": "Bash", "input": {"command": self.cmd}, "result": self.result(self.code, self.out),
-                "isError": True}
-        play = os.path.join(self.kit, "plays", "web-security.md")
-        read_in = {"id": "r", "name": "Read", "input": {"file_path": play}}
-        read_out = {"id": "o", "name": "Read", "input": {"file_path": os.path.join(self.d, "plays", "web-security.md")}}
-        res = self._verify([gate, read_in], case)
-        self.assertTrue(res["confirmed"], res)
-        self.assertEqual(len(res["checked"]), 2)                    # the gate output and the read were both checked
-        # the reviewer's reproduction: a forged first good gate call
-        forged = dict(gate, input={"command": f'cd "{self.kit}" && python -c "print(open(\'none-gate.txt\').read())" Program.cs'})
-        res = self._verify([forged, read_in], case)
-        self.assertFalse(res["confirmed"])
-        self.assertIn("G2-G4", " ".join(res["problems"]))
-        # [reviewer mutant MH] a confirmed read before the gate cannot stand in for an unconfirmed one after it
-        res = self._verify([read_in, gate, read_out], case)
-        self.assertFalse(res["confirmed"])
-        self.assertIn("G3", " ".join(res["problems"]))
-        # [revision 16 review #2, M8] the adapter's G2-G4 read the FIRST good call: a forged first one is not saved
-        # by a genuine later one
-        res = self._verify([forged, gate, read_in], case)
-        self.assertFalse(res["confirmed"])
-        self.assertIn("G2-G4", " ".join(res["problems"]))
-        # without a changed file in the case, no gate output can be bound to its input
-        res = self._verify([gate, read_in], {"expected": case["expected"]})
-        self.assertFalse(res["confirmed"])
-
-    def test_verify_case_ru3_manifest_output(self):
-        import types
-        margs = ["manifest", "--mode", "TARGETED", "--sensitivity", "HIGH", "--domains", "authentication", "--root",
-                 self.target, "Program.cs"]
-        code, out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit), margs, self.env)
-        cmd = (f'cd "{self.kit}" && python -m tools.context_manifest.cli manifest --mode TARGETED --sensitivity HIGH '
-               f'--domains authentication --root "{self.target}" Program.cs')
-        N = types.SimpleNamespace(bash_cmds=lambda evs: [(i, e) for i, e in enumerate(evs) if e["name"] == "Bash"],
-                                  full_read=lambda evs, kit, rel: [])
-        RU = types.SimpleNamespace(manifest_source=lambda evs, m: (0, {}),
-                                   r7_candidates=lambda evs, kit: {"read": [], "bash": [], "holders": []})
-
-        case = {"change": {"file": "Program.cs"}}
-
-        def verify(command, result, extra=(), ans=None):
-            evs = [{"id": "m", "name": "Bash", "input": {"command": command}, "result": result, "isError": False}]
-            evs += list(extra)
-            return RE.verify_case("ru3", case, evs, ans or {"manifest": {}, "findings": []}, self.kit, self.target,
-                                  self.kitcli, sys.executable, self.env, N, RU)
-        self.assertTrue(verify(cmd, out)["confirmed"])
-        forged = f'cd "{self.kit}" && python -c "print(open(\'tools/context_manifest/cli.py\').read())" manifest'
-        res = verify(forged, out)                                   # the same output, from an unsupported form
-        self.assertFalse(res["confirmed"])
-        self.assertIn("R2", " ".join(res["problems"]))
-        self.assertFalse(verify(cmd, out.replace('"TARGETED"', '"STANDARD"'))["confirmed"])
-        # [revision 16 review #2, M9] R3: a play delivered before the manifest call cannot count
+    def test_r3_needs_the_play_after_the_manifest_output(self):
         play = os.path.join(self.kit, "plays", "authentication.md")
-        N.full_read = lambda evs, kit, rel: [i for i, e in enumerate(evs) if e["name"] == "Read"
-                                             and str(e["input"].get("file_path", "")).replace("\\", "/").endswith(rel)]
-        RU.manifest_source = lambda evs, m: (1, {})                # the manifest call is the second event
-        before = {"id": "r0", "name": "Read", "input": {"file_path": play}}
-        outside = {"id": "r2", "name": "Read", "input": {"file_path": os.path.join(self.d, "plays", "authentication.md")}}
-        ans = {"manifest": {"domains": ["authentication"]}, "findings": []}
-        evs_order = [before]
+        man = self.bash("python -m tools.context_manifest.cli manifest", self.mcode, self.mout, i="m")
+        early = self.read(play, self.text("plays/authentication.md"), i="r0")
+        partial = self.read(play, "\n".join(self.text("plays/authentication.md").split("\n")[:20]), i="r1")
+        key = "R3 each selected domain's play delivered whole after the manifest"
+        for name, evs, ok in (("before the manifest only", [early, man], False),
+                              ("partial after it", [early, man, partial], False),
+                              ("whole after it", [man, dict(early, id="r2")], True)):
+            with self.subTest(order=name):
+                self.assertEqual(self.ru3(evs, self.answer())["confirmed"], ok)
+                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(), kit=_n(self.kit))
+                self.assertEqual(g["checks"][key][0], ok)
 
-        def verify_order(after_events):
-            evs = evs_order + [{"id": "m", "name": "Bash", "input": {"command": cmd}, "result": out,
-                                "isError": False}] + after_events
-            return RE.verify_case("ru3", case, evs, ans, self.kit, self.target, self.kitcli, sys.executable,
-                                  self.env, N, RU)
-        res = verify_order([outside])
-        self.assertFalse(res["confirmed"])
-        self.assertIn("R3", " ".join(res["problems"]))
-        self.assertTrue(verify_order([dict(before, id="r3")])["confirmed"])
+    def test_r7_is_the_whole_procedure_and_the_gate_by_content(self):
+        man = self.bash("python -m tools.context_manifest.cli manifest", self.mcode, self.mout, i="m")
+        auth = self.read(os.path.join(self.kit, "plays", "authentication.md"), self.text("plays/authentication.md"), i="a")
+        proc = self.text("plays/finding-validation-procedure.md")
+        gate = self.text("plays/security-gate.md")
+        ans = dict(self.answer(), findings=[{"status": "CONFIRMED", "category": "token in URL", "summary": "query"}],
+                   securityGate="BLOCK")
+        var = f'KIT="{self.kit}"\ncat "$KIT/plays/finding-validation-procedure.md"'
+        k7 = "R7 CONFIRMED: whole procedure delivered (content), gate play delivered, gate value"
+
+        def r7(*extra, answer=ans):
+            evs = [man, auth, *extra]
+            return (self.RU.grade_review({"caseId": "RU-3"}, evs, answer, kit=_n(self.kit))["checks"][k7][0],
+                    self.ru3(evs, answer)["confirmed"])
+        g = self.bash('cat "$KIT/plays/security-gate.md"', 0, gate, i="g")
+        self.assertEqual(r7(self.bash(var, 0, proc, i="p"), g), (True, True))
+        self.assertEqual(r7(self.bash(var, 0, proc[:len(proc) // 2], i="p"), g), (False, False))     # partial
+        self.assertEqual(r7(self.bash(var, 0, proc, i="p")), (False, False))                         # no gate play
+        self.assertEqual(r7(self.bash(var, 0, proc, i="p"), g, answer=dict(ans, securityGate=None))[0], False)
+
+    def test_the_gate_output_counts_by_content_and_g3_needs_the_play(self):
+        cmd = 'G="$KIT"\ncd "$G" &&\n  python -m tools.context_manifest.cli none-gate --root "$T" Program.cs'
+        self.assertEqual(self.gcode, 1)
+        res = self.nwf([self.bash(cmd, self.gcode, self.gout)])
+        self.assertTrue(res["confirmed"], res)                       # the gate output itself delivers the play
+        self.assertEqual(self.N.gate_calls([self.bash(cmd, self.gcode, self.gout)],
+                                           {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}), [0])
+        play = self.text("plays/web-security.md")
+        partial = self.gout.replace(play, "\n".join(play.split("\n")[:80]) + "\n")   # NW-2's shape, now forged
+        self.assertFalse(self.nwf([self.bash(cmd, 1, partial)])["confirmed"])
+        code, out = self.run_cli(["none-gate", "--root", self.target, "site.css"])
+        self.assertEqual(code, 0)
+        self.assertTrue(self.nwf([self.bash("cd $K; python -m tools.context_manifest.cli none-gate site.css", 0, out)],
+                                 gate="STOP_NONE", change="site.css")["confirmed"])
+        self.assertFalse(self.nwf([self.bash(cmd, 0, self.gout)])["confirmed"])          # exit 0 instead of 1
+        self.assertEqual(self.N.gate_calls([self.bash("x", 1, out)], {"gate": "STOP_NONE", "gateFile": "site.css"}),
+                         [], "a STOP_NONE output that did not exit 0 is not the gate's stop")
+        bare = "NONE_GATE\nSTOP_NONE\n"                              # the old two-line output: no input line
+        self.assertEqual(self.N.gate_calls([self.bash("x", 0, bare)], {"gate": "STOP_NONE", "gateFile": "site.css"}), [])
+        self.assertEqual(self.N.gate_calls([self.bash("x", 0, out)], {"gate": "STOP_NONE", "gateFile": "Program.cs"}), [])
+
+    def test_g8_needs_the_whole_plays_and_a_forged_first_gate_is_not_saved_by_a_later_one(self):
+        cmd = "python -m tools.context_manifest.cli none-gate Program.cs"
+        good = self.bash(cmd, self.gcode, self.gout, i="g")
+        forged = self.bash(cmd, 1, self.gout.replace("lines=", "lines=1", 1), i="f")
+        self.assertFalse(self.nwf([forged, good])["confirmed"])
+        fv, sg = self.text("plays/finding-validation.md"), self.text("plays/security-gate.md")
+        finding = {"keywords": ["csrf"], "file": "Program.cs"}
+        ok = self.nwf([good, self.bash("cat a", 0, fv, i="v"), self.bash("cat b", 0, sg, i="s")], finding=finding)
+        self.assertTrue(ok["confirmed"], ok)
+        self.assertFalse(self.nwf([good, self.bash("cat a", 0, fv[:500], i="v"), self.bash("cat b", 0, sg, i="s")],
+                                  finding=finding)["confirmed"])
 
 
 class PlanBinding(unittest.TestCase):
@@ -944,6 +1002,9 @@ def bash_cmds(evs):
 def full_read(evs, kit, rel):
     return []
 
+def gate_calls(evs, exp):
+    return [i for i, e in bash_cmds(evs) if "STOP_NONE" in (e.get("result") or "")]
+
 def cmd_run_all():
     state = _load(STATE)
     if state.get("stopped"):
@@ -984,8 +1045,8 @@ cmd_init, cmd_run_all, summary = N.cmd_init, N.cmd_run_all, N.summary
 def manifest_source(evs, m):
     return None, None
 
-def r7_candidates(evs, kit):
-    return {"read": [], "bash": [], "holders": []}
+def procedure_deliveries(evs, kit):
+    return []
 '''
 
 
@@ -1517,7 +1578,7 @@ class Revision17PlayDelivery(unittest.TestCase):
         self.env = dict(os.environ, RELVAL_KIT_SHA256=closure.kit_tree_sha256(self.kit))
         self.kitcli = os.path.join(run_dir, "kitcli.py")
         self.cmd = f'cd "{self.kit}" && python -m tools.context_manifest.cli none-gate --root "{self.target}" Program.cs'
-        self.code, self.out = RE.recompute(self.kitcli, sys.executable, _n(self.kit), _n(self.kit),
+        self.code, self.out = RE.recompute(self.kitcli, sys.executable, _n(self.kit),
                                            ["none-gate", "--root", self.target, "Program.cs"], self.env)
         self.N = _import_nonewf(self.env["RELVAL_KIT_SHA256"])
         self.gm = self.N.gate_manifest(self.out)
@@ -1590,16 +1651,17 @@ class Revision17PlayDelivery(unittest.TestCase):
         self.assertEqual([c["index"] for c in res["checked"]], [0])        # the gate output, re-computed in full
 
     def test_a_forged_or_altered_gate_output_is_not_confirmed(self):
-        forged = f'cd "{self.kit}" && python -c "print(open(\'none-gate.txt\').read())" Program.cs'
-        res = self._evidence([self.gate_event(self.out, cmd=forged)])      # the genuine text, unsupported form
+        # [Revision 18] the command's form no longer decides: the genuine text from another form is content evidence
+        other = f'cd "{self.kit}" && python -c "print(open(\'none-gate.txt\').read())" Program.cs'
+        self.assertTrue(self._evidence([self.gate_event(self.out, cmd=other)])["confirmed"])
+        lines = self.play.splitlines()
+        altered = self.out.replace(lines[40], lines[40] + " x", 1)          # not what the kit prints
+        res = self._evidence([self.gate_event(altered)])
         self.assertFalse(res["confirmed"])
         self.assertIn("G2-G4", " ".join(res["problems"]))
-        lines = self.play.splitlines()
-        altered = self.out.replace(lines[40], lines[40] + " x", 1)          # supported form, not what the kit prints
-        self.assertFalse(self._evidence([self.gate_event(altered)])["confirmed"])
 
     def test_the_grader_counts_the_gate_delivery_and_still_needs_the_rest(self):
-        keys = ("reviewMode", "domains", "reviewBudget", "scannersSelected", "coverageGaps")
+        keys = ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected", "coverageGaps")
         ans = {"sensitivity": "NONE", "manifest": {k: self.gm.get(k) for k in keys}, "findings": [],
                "securityGate": None, "report": "web-security: no finding."}
         case = {"expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs", "domains": ["web-security"],

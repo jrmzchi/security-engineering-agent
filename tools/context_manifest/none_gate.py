@@ -35,16 +35,21 @@ Nothing here prints or stores the contents of the files under review. Reasons na
 gave. [V4 final, revision 17] On the exception path the CLI prints the whole text of each play the manifest selects,
 read from this kit (`exception_plays`), so the review has the full play in front of it. That delivery does not show
 that the agent read, understood or followed the play.
+
+[V4 final, revision 18] A decision also carries the sha256 of each file's bytes as read (`digests`). The CLI prints
+them in an `input:` line (`input_line`), so the output says which inputs it was computed from and can be re-computed
+from that line alone. The line describes the inputs; it is not evidence that the command ran.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 from collections.abc import Iterable as _Iterable
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, Iterable, Mapping, Tuple
+from typing import Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
 
 from . import signal_floor
 
@@ -61,6 +66,7 @@ class NoneGateDecision:
     unread: Tuple[str, ...] = ()                             # given files the gate could not read, and why
     scope_texts: Mapping[str, str] = field(default_factory=dict)  # the texts checked: pass the same to
     #                                                          produce_manifest(scope_texts=...) on the exception path
+    digests: Mapping[str, str] = field(default_factory=dict)  # [r18] sha256 of each file's bytes as read, by given path
 
 
 _WIDE = ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
@@ -110,10 +116,11 @@ def _readings(data: bytes):
     return texts, why
 
 
-def read_scope_texts(paths: Iterable[str], root: str = ".") -> Tuple[Dict[str, str], Tuple[str, ...]]:
+def read_scope_texts(paths: Iterable[str], root: str = ".",
+                     digests: Optional[Dict[str, str]] = None) -> Tuple[Dict[str, str], Tuple[str, ...]]:
     """Read each file's whole text. Returns (texts keyed by the given path, problems). A file's text is all of its
     readings (see `_readings`) joined. Every file that is not plain UTF-8 is a problem, so the gate cannot stop at
-    NONE on it."""
+    NONE on it. [r18] When `digests` is a dict, it receives the sha256 of the very bytes read, by given path."""
     texts: Dict[str, str] = {}
     problems = []
     for p in paths:
@@ -130,6 +137,8 @@ def read_scope_texts(paths: Iterable[str], root: str = ".") -> Tuple[Dict[str, s
         except OSError as exc:
             problems.append(f"{p}: unreadable ({type(exc).__name__})")
             continue
+        if digests is not None:
+            digests[p] = hashlib.sha256(data).hexdigest()
         readings, why = _readings(data)
         texts[p] = "\n".join(readings)
         if why is not None:
@@ -147,24 +156,25 @@ def decide(paths: Iterable[str], root: str = ".") -> NoneGateDecision:
         return NoneGateDecision(MANUAL_CHECK, reasons=(f"the file list could not be read ({type(exc).__name__})",))
     if not paths:
         return NoneGateDecision(MANUAL_CHECK, reasons=("no files given: the NONE gate needs the change's files",))
+    digests: Dict[str, str] = {}
     try:
-        texts, problems = read_scope_texts(paths, root)
+        texts, problems = read_scope_texts(paths, root, digests)
     except Exception as exc:  # noqa: BLE001 -- a check that could not run is never a NONE stop
         return NoneGateDecision(MANUAL_CHECK, reasons=(f"reading the scope failed ({type(exc).__name__})",))
     try:
         floor = signal_floor.required_domains(texts)
     except Exception as exc:  # noqa: BLE001
         return NoneGateDecision(MANUAL_CHECK, reasons=(f"the signal floor raised {type(exc).__name__}",),
-                                unread=problems, scope_texts=texts)
+                                unread=problems, scope_texts=texts, digests=digests)
     if floor.domains:
         # The unread files cannot remove a domain today (one rule, add-only). They are reported, not dropped: the
         # exception's report lists them as not covered. Re-check this branch if the floor ever gains a second rule.
         return NoneGateDecision(TARGETED_EXCEPTION, domains=floor.domains, reasons=floor.reasons, unread=problems,
-                                scope_texts=texts)
+                                scope_texts=texts, digests=digests)
     if problems:
         return NoneGateDecision(MANUAL_CHECK, reasons=("some given files could not be read",), unread=problems,
-                                scope_texts=texts)
-    return NoneGateDecision(STOP_NONE, reasons=floor.reasons, scope_texts=texts)
+                                scope_texts=texts, digests=digests)
+    return NoneGateDecision(STOP_NONE, reasons=floor.reasons, scope_texts=texts, digests=digests)
 
 
 def exception_manifest(decision: NoneGateDecision, target_files: Iterable[str]):
@@ -260,3 +270,12 @@ def play_block(rel: str, text: str, sha256: str, lines: int) -> str:
 def manifest_line(manifest) -> str:
     """One line, as the CLI prints it after `manifest: `. Canonical JSON (sorted keys) of the validated manifest."""
     return json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def input_line(files, digests: Mapping[str, str], **options) -> str:
+    """[V4 final, revision 18] One line, as the CLI prints it after `input: `: canonical JSON (sorted keys, ASCII) of
+    the command's options and of each given file, in the order given, as the path given and the sha256 of the bytes
+    read (null for a file that could not be read). It says what the output was computed from, so the output can be
+    re-computed from it. It is not evidence that the command ran: anything can print such a line."""
+    entries = [{"path": p, "sha256": digests.get(p)} for p in files]
+    return json.dumps(dict(options, files=entries), sort_keys=True, separators=(",", ":"), ensure_ascii=True)

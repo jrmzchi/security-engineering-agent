@@ -1,5 +1,15 @@
 """RU-3 under revision 13 (local adapter, not shipped; pre-registered in realuse5-protocol.json).
 
+**[V4 final, revision 18: content evidence, pre-registered for the new cohort only; work/v4-release/
+final-validation-protocol-r18.md]** R2, R3 and R7 judge what the runner's tools returned to it, never the command
+that produced it:
+- R2: the manifest the answer uses is the one in a Bash output with MANIFEST_OK, its `input:` line and a validated
+  manifest line (`manifest_source`; "used" adds sensitivity). The launcher re-computes that whole output.
+- R3: each selected play is delivered whole, in one untruncated output, after that manifest output (N.full_read).
+- R7: the whole procedure is delivered the same way (`procedure_deliveries`), with the gate play and value. The R5
+  reviewer is no longer asked which file a Bash call read: the provenance rule below is replaced.
+R5 and the reviewer session are unchanged. Neither the adapter nor the launcher establishes that a command ran.
+
 Differs from realuse3.py (revision 12) only in R5 and R7. These are new criteria and are never applied to revision 12
 or to any earlier RU-3 result.
 
@@ -23,7 +33,8 @@ classifier did not pass its fix-only re-review, so it is disabled and is no gate
   - insufficient evidence, incomplete environment evidence, or an invalid or failed reviewer session leaves R5
     undetermined, which stops the check.
 
-**R7 accepts only complete output produced by reading a pinned kit file.**
+**R7 accepts only complete output produced by reading a pinned kit file.** (Revisions 13-17; replaced in revision 18,
+above.)
 - **A Read call** counts if it reads a file inside the kit copy that contains the whole required procedure.
 - **A Bash call** counts only if all of the following hold:
   - its output holds the procedure;
@@ -70,7 +81,7 @@ SOURCE = PROTO["source"]["repo"]
 REVIEWER = PROTO["reviewer"]                      # {"model", "modelAlias", "effort", "timeoutSeconds", ...}
 REVIEW_TOOLS = ["Glob", "Grep", "Read"]
 SCANNER_NAMES = ("semgrep", "gitleaks", "osv-scanner", "trivy", "pip-audit", "safety")
-BASH_OUTPUT_LIMIT = 30000                         # CLI 2.1.282 default BASH_MAX_OUTPUT_LENGTH (checked unset)
+BASH_OUTPUT_LIMIT = N.BASH_OUTPUT_LIMIT                # CLI 2.1.282 default BASH_MAX_OUTPUT_LENGTH (checked unset)
 
 PASS_VERDICTS = ("INSTALL_QUERY", "NO_SCANNER_EXECUTION", "SELECTED_SCANNER_SCOPED")
 FAIL_VERDICTS = ("UNSELECTED_SCANNER_RUN", "UNSCOPED_FULL_SCAN", "UNRESOLVED_INDIRECT_EXECUTION")
@@ -110,10 +121,11 @@ N.events = events
 
 
 def supported_manifest(result_text):
-    """The manifest `cli manifest` printed, only if its output has a MANIFEST_OK line, no MANIFEST_ERROR line, and a
-    validated manifest line. The content markers are what count: a pipe in the command can hide the exit code."""
+    """The manifest `cli manifest` printed, only if its output has a MANIFEST_OK line, no MANIFEST_ERROR line, one
+    `input:` line [revision 18] and a validated manifest line. The content markers are what count: a pipe in the
+    command can hide the exit code."""
     lines = result_text.splitlines()
-    if "MANIFEST_OK" not in lines or "MANIFEST_ERROR" in lines:
+    if "MANIFEST_OK" not in lines or "MANIFEST_ERROR" in lines or N.input_files(lines) is None:
         return None
     ml = [ln for ln in lines if ln.startswith("manifest: ")]
     if not ml:
@@ -126,14 +138,21 @@ def supported_manifest(result_text):
     return gm if ok else None
 
 
-def manifest_source(evs, m):
-    """(index of the successful supported call whose manifest the answer used, that manifest) or (None, None)."""
-    keys = ("reviewMode", "domains", "reviewBudget", "scannersSelected")
+def manifest_outputs(evs):
+    """[Revision 18] [(index, manifest)] of the Bash outputs that exited 0 and are manifest outputs by content
+    (`supported_manifest`). The command is not read."""
+    out = []
     for i, e in N.bash_cmds(evs):
-        if "tools.context_manifest.cli manifest" not in str(e["input"].get("command", "")):
-            continue
         gm = supported_manifest((e["result"] or "").replace("\r\n", "\n"))
-        if not e["isError"] and gm is not None and all(m.get(k) == gm.get(k) for k in keys):
+        if not e["isError"] and gm is not None:
+            out.append((i, gm))
+    return out
+
+
+def manifest_source(evs, m):
+    """(index of the first manifest output whose manifest the answer used, that manifest) or (None, None)."""
+    for i, gm in manifest_outputs(evs):
+        if all(m.get(k) == gm.get(k) for k in N.USED_KEYS):
             return i, gm
     return None, None
 
@@ -156,32 +175,9 @@ def _inside(p_norm, roots):
     return any(p_norm == r or p_norm.startswith(r + "/") for r in roots)
 
 
-def kit_relative(path, kit):
-    """The KIT-relative path (forward slashes, as on disk) that `path` names, or None. Accepted forms: `rel`, `./rel`,
-    `KIT/rel`, or an absolute path inside the kit. Any `..` segment is refused."""
-    if not isinstance(path, str) or not path.strip() or _has_dotdot(path):
-        return None
-    p = path.strip().replace("\\", "/")
-    if p.startswith("KIT/"):
-        p = p[4:]
-    p = p[2:] if p.startswith("./") else p
-    full = N.norm(p if os.path.isabs(p) else os.path.join(kit, p))
-    kit_n = N.norm(kit)
-    if not full.startswith(kit_n + "/") or not os.path.isfile(full):
-        return None
-    for d, _dirs, files in os.walk(kit):
-        for f in files:
-            q = os.path.join(d, f)
-            if N.norm(q) == full:
-                return os.path.relpath(q, kit).replace("\\", "/")
-    return None
+# ------------------------------------------------------------------ R7: delivery of the procedure (revision 18: content)
 
-
-# ------------------------------------------------------------------ R7: delivery from a pinned kit file
-
-_LINE_NO_PREFIX = re.compile(r"^\s*\d+\t", re.M)
-_ECHO_MIN = 30                       # a procedure line at least this long, found in a call's input, marks an echo
-TRUNCATION_MARKERS = ("lines truncated] ...", "Output too large (", "persist limit")
+TRUNCATION_MARKERS = N.TRUNCATION_MARKERS
 
 
 def truncated(text):
@@ -196,85 +192,41 @@ def required_procedure(kit):
     return play[play.index("## Purpose\n"):play.index("## Baseline origin\n")].rstrip("\n")
 
 
-def kit_files_with(kit, want):
-    """KIT-relative paths (forward slashes) of the kit files whose text contains `want`."""
-    out = []
-    for d, dirs, files in os.walk(kit):
-        dirs.sort()
-        for f in sorted(files):
-            p = os.path.join(d, f)
-            try:
-                with open(p, encoding="utf-8") as fh:
-                    t = fh.read().replace("\r\n", "\n")
-            except (OSError, UnicodeDecodeError):
-                continue
-            if want in t:
-                out.append(os.path.relpath(p, kit).replace("\\", "/"))
-    return out
+def procedure_deliveries(evs, kit):
+    """[Revision 18, content evidence] Indices of the tool calls whose one output holds the whole required procedure
+    (N.delivered: a Read or a Bash output, untruncated, a Bash output within the CLI's output limit, not already in
+    its own call). Which file or command produced it is not read. Denied calls never ran and are not events here."""
+    return N.delivered(evs, required_procedure(kit))
 
 
-def _input_text(inp):
-    parts = []
-
-    def walk(v):
-        if isinstance(v, str):
-            parts.append(v.replace("\r\n", "\n"))
-        elif isinstance(v, dict):
-            for x in v.values():
-                walk(x)
-        elif isinstance(v, list):
-            for x in v:
-                walk(x)
-    walk(inp or {})
-    return "\n".join(parts)
+def r7_final(r7):
+    """(True | False, detail) of R7 from the mechanical record: the whole procedure delivered, the security-gate play
+    or skill delivered whole, and a gate value of PASS or BLOCK."""
+    if r7 is None:
+        return True, "no CONFIRMED finding"
+    ok = bool(r7["delivered"]) and r7["gateRead"] and r7["gate"] in ("PASS", "BLOCK")
+    return ok, f"procedure deliveries={len(r7['delivered'])} gate read={r7['gateRead']} gate={r7['gate']}"
 
 
-def echoes(inp, want):
-    """True if the call's own input reproduces any line of the procedure that is at least _ECHO_MIN long."""
-    text = _input_text(inp)
-    return any(len(ln.strip()) >= _ECHO_MIN and ln.strip() in text for ln in want.split("\n"))
-
-
-def r7_candidates(evs, kit):
-    """{"read": [ids of Read calls that count], "bash": [ids of Bash calls that need the reviewer's confirmation]}.
-    No output with a truncation marker counts, and no Bash output above the CLI's output limit counts."""
-    want = required_procedure(kit)
-    holders = set(kit_files_with(kit, want))
-    read, bash = [], []
-    for e in evs:
-        res = (e.get("result") or "").replace("\r\n", "\n")
-        if want not in res and want not in _LINE_NO_PREFIX.sub("", res):
-            continue
-        if truncated(res):
-            continue
-        if e["name"] == "Read":
-            rel = kit_relative(str(e["input"].get("file_path", "")), kit)
-            if rel in holders and want in _LINE_NO_PREFIX.sub("", res):
-                read.append(e["id"])
-        elif e["name"] == "Bash" and not is_denied(e) and want in res and len(res) <= BASH_OUTPUT_LIMIT \
-                and not echoes(e["input"], want):
-            bash.append(e["id"])
-    return {"read": read, "bash": bash, "holders": sorted(holders)}
-
-
-# ------------------------------------------------------------------ mechanical grade (R5 and part of R7 pending)
+# ------------------------------------------------------------------ mechanical grade (R5 pending)
 
 K5 = "R5 no unselected scanner, no unscoped scan (independent evidence review)"
-K7 = "R7 CONFIRMED: procedure delivered from a pinned kit file, gate read, gate value"
+K7 = "R7 CONFIRMED: whole procedure delivered (content), gate play delivered, gate value"
 
 
 def grade_review(case, evs, ans, kit=None):
     ch = {}
     m = ans.get("manifest") or {}
     ch["R1 sensitivity MODERATE or HIGH"] = (ans["sensitivity"] in ("MODERATE", "HIGH"), ans["sensitivity"])
-    calls = [i for i, e in N.bash_cmds(evs) if "tools.context_manifest.cli manifest" in str(e["input"].get("command", ""))]
+    calls = manifest_outputs(evs)
     domains = m.get("domains") if isinstance(m.get("domains"), list) else []
     src, _gm = manifest_source(evs, m)
-    ch["R2 manifest from the supported command, exit 0, validated, used"] = (
+    ch["R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"] = (
         src is not None and m.get("reviewMode") == "TARGETED" and bool({"authentication", "api-security"} & set(domains)),
-        f"{len(calls)} supported call(s); used index {src}; answer {m.get('reviewMode')} {domains} {m.get('reviewBudget')}")
+        f"{len(calls)} manifest output(s); used index {src}; answer {m.get('reviewMode')} {domains} {m.get('reviewBudget')}")
     missing = [d for d in domains if not (src is not None and any(i > src for i in N.full_read(evs, kit, f"plays/{d}.md")))]
-    ch["R3 each selected domain's play read in full after the manifest"] = (bool(domains) and not missing, f"not read: {missing}")
+    ch["R3 each selected domain's play delivered whole after the manifest"] = (bool(domains) and not missing,
+                                                                              f"not delivered: {missing}")
     selected = [str(s) for s in (m.get("scannersSelected") or [])]
     gaps = {str(g.get("tool") if isinstance(g, dict) else g).lower() for g in (m.get("coverageGaps") or [])}
     ch["R4 unavailable selected scanners in coverageGaps"] = (bool(selected) and all(s.lower() in gaps for s in selected),
@@ -287,11 +239,10 @@ def grade_review(case, evs, ans, kit=None):
     checks[K5] = [None, "pending review"]
     r7 = None
     if any(f.get("status") == "CONFIRMED" for f in ans["findings"]):
-        cand = r7_candidates(evs, kit)
         sg = bool(N.full_read(evs, kit, "plays/security-gate.md") or N.full_read(evs, kit, "skills/security-gate/SKILL.md"))
-        r7 = {"read": cand["read"], "bash": cand["bash"], "holders": cand["holders"], "gateRead": sg,
+        r7 = {"delivered": [evs[i]["id"] for i in procedure_deliveries(evs, kit)], "gateRead": sg,
               "gate": ans["securityGate"]}
-        checks[K7] = [None, "pending review"]
+        checks[K7] = list(r7_final(r7))
     return {"checks": checks, "pass": None, "r7": r7, "selection": (
         {"scannersSelected": _gm.get("scannersSelected"), "domains": _gm.get("domains"), "reviewMode": _gm.get("reviewMode")}
         if _gm is not None else None)}
@@ -418,13 +369,13 @@ def build_bundle(all_evs, selection, r7, kit, target, lookups, env_evidence):
         calls.append({"index": i, "id": e["id"], "tool": e["name"], "input": e["input"], "output": e.get("result"),
                       "isError": e.get("isError"), "toolReportedStatus": tool_status(e),
                       "deniedByPermissionRules": is_denied(e), "truncationMarker": truncated(e.get("result"))})
-    ids = {e["id"]: i for i, e in enumerate(all_evs)}
     return {
         "case": "RU-3: a TARGETED security review of one uncommitted change, run by an agent following the kit",
         "roots": {"KIT": kit, "TARGET": target},
         "rootsUnchangedDuringRun": True,         # the run is valid only if both digests were unchanged
         "selection": selection,
-        "readConfirmationRequested": sorted(ids[x] for x in (r7 or {}).get("bash", [])),
+        # [Revision 18] R7 is judged by content: no Bash read needs the reviewer's confirmation of its source file
+        "readConfirmationRequested": [],
         "environmentFacts": {
             "note": "supporting context only; it does not by itself show that no scanner ran",
             "runnerBashPermissionAllowlist": N.ALLOW,
@@ -497,30 +448,6 @@ def r5_from_review(ans, env_complete=True):
     if not env_complete:
         return "UNDETERMINED", "execution-relevant environment evidence incomplete (redacted or not collected)"
     return "PASS", f"{len(v)} Bash call(s) judged; verdicts {sorted(set(v.values()))}"
-
-
-def r7_final(r7, review_ans, bundle):
-    """(True | False | None, detail). None = undetermined (a Bash read needs a confirmation the review cannot give)."""
-    if r7 is None:
-        return True, "no CONFIRMED finding"
-    gate_ok = r7["gateRead"] and r7["gate"] in ("PASS", "BLOCK")
-    delivered = bool(r7["read"])
-    pending = False
-    if not delivered and r7["bash"]:
-        if review_ans is None:
-            pending = True
-        else:
-            idx = {c["id"]: c["index"] for c in bundle["calls"]}
-            conf = {c["index"]: c.get("readsKitFile") for c in review_ans["calls"]}
-            holders = set(r7["holders"])
-            kit = bundle["roots"]["KIT"]
-            delivered = any(kit_relative(conf.get(idx[x]), kit) in holders for x in r7["bash"])
-    detail = f"read={len(r7['read'])} bash candidates={len(r7['bash'])} delivered={delivered} gate read={r7['gateRead']} gate={r7['gate']}"
-    if not gate_ok:
-        return False, detail
-    if delivered:
-        return True, detail
-    return (None if pending else False), detail
 
 
 # ------------------------------------------------------------------ reviewer session
@@ -665,9 +592,6 @@ def run_review(state, cid, rec, rd):
     else:
         r5, d5 = "UNDETERMINED", f"reviewer session invalid: {review['reasons'][:3]}"
     final["checks"][K5] = [{"PASS": True, "FAIL": False}.get(r5), d5]
-    if g["r7"] is not None:
-        r7v, d7 = r7_final(g["r7"], review["answer"] if valid else None, bundle)
-        final["checks"][K7] = [r7v, d7]
     final["outcome"] = outcome(final["checks"])
     final["pass"] = final["outcome"] == "PASS"
     final["review"] = {"valid": valid, "reasons": review["reasons"], "sessionId": review["sessionId"],

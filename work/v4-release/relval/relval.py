@@ -1,6 +1,7 @@
-"""V4 final validation launcher (revision 17). It runs the pinned adapters caseval.py, caseresult.py and realuse5.py
-UNCHANGED, and nonewf.py with revision 17's G3 (a play the trusted gate output delivers whole counts as delivered).
-Rules: work/v4-release/final-validation-protocol-r17.md.
+"""V4 final validation launcher (revision 18). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
+nonewf.py and realuse5.py with revision 18's content evidence (decisive outputs and deliveries are found and judged by
+what the runner's tools returned, never by the shell command).
+Rules: work/v4-release/final-validation-protocol-r18.md.
 
 **Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
 non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
@@ -15,14 +16,15 @@ model starts (see closure.py). The trees are:
 The launcher process then checks that every module it loaded came from those trees. An audit hook allows only git,
 tar, the pinned CLI, and this interpreter running a run-tree script to start.
 
-**Runner commands are behaviour under test** (user decisions, 2026-10-01 and 2026-10-02).
-- A decisive gate or manifest output (NONE G2-G4, RU-3 R2) counts only when two things hold:
-  - it came from the one supported call form;
-  - the trusted kitcli.py, re-run on the pinned kit with the same arguments and inputs, gives exactly the same
-    complete output and exit status.
-- A decisive delivery of a pinned file must come from inside the pinned kit.
+**Runner commands are behaviour under test** (user decisions, 2026-10-01, 2026-10-02 and 2026-10-08).
+- [Revision 18] Content evidence only (runner_evidence.py). A decisive gate or manifest output (NONE G2-G4, RU-3 R2)
+  counts when the trusted kitcli.py, re-run on the pinned kit, the case's pinned target and exactly its changed file
+  with the options of the output's own `input:` line, gives exactly the same complete output and exit status. A
+  decisive delivery counts when one tool output holds the whole pinned text at the required point. The shell
+  command's form is never a criterion.
+- Execution evidence (that a CLI process ran) is not established by anything here, and is never claimed.
 - The interpreter's identity is not a criterion, and it is never inferred from the environment.
-- The launcher's outcome is PASS only if every decisive call is confirmed and no hook is recorded.
+- The launcher's outcome is PASS only if every decisive output and delivery is confirmed and no hook is recorded.
 
 **Everything that defines a run comes from the committed run config** `work/v4-release/final-run-config.json`, read
 with `git show <commit>:<path>` (RELVAL_PRODUCT_COMMIT, resolved once to a full sha and passed on to the adapters).
@@ -44,7 +46,7 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r17.json`.
+  `state-r18.json`.
 - The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
   the gate.
 - Every later command repeats every check, plus the kit and input pins.
@@ -69,7 +71,7 @@ import closure  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/3"
+CONFIG_VERSION = "v4-final-run-config/4"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
@@ -85,9 +87,9 @@ FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERS
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
 LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
             "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r17.json"
+STATE_FILE = "state-r18.json"
 LAUNCHER_SUMMARY = "launcher-summary.json"
-PINS_BASES = {"cases": "pins17", "nonewf": "pins17n", "ru3": "pins17r"}
+PINS_BASES = {"cases": "pins18", "nonewf": "pins18n", "ru3": "pins18r"}
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -570,7 +572,8 @@ def _latest_valid_attempt(N, cid, slot):
 
 def workflow_evidence(suite, state, N, RU):
     """[user decision 2026-10-01] The launcher's outcome per case. It is PASS only if the adapter's outcome is PASS,
-    every decisive runner command is confirmed (runner_evidence.verify_case), and the transcript records no hook."""
+    every decisive output and delivery is confirmed by content (runner_evidence.verify_case), and the transcript
+    records no hook."""
     kitcli = os.path.join(HERE, "kitcli.py")
     env = {k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}
     ev, outcomes = state.setdefault("launcherEvidence", {}), state.setdefault("launcherOutcomes", {})

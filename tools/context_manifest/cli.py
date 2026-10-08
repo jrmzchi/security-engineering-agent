@@ -46,6 +46,11 @@ same shape:
 Only exit 0 permits the NONE stop. It prints no content of the files under
 review. Each `unread: <path>: <why>` line names a given file the gate
 could not read. STOP_NONE and MANUAL_CHECK print no play.
+[V4 final, revision 18] STOP_NONE and TARGETED_EXCEPTION also print one
+`input: <json>` line, after the `unread:` lines: each given file, as the
+path given and the sha256 of the bytes read (none_gate.input_line). It
+says what the result was computed from; it does not show that the command
+ran.
 
 `manifest` ([V4 release hardening]) is the supported way to build a
 review's Context Manifest (skills/security-review step 1). It calls
@@ -55,6 +60,11 @@ has passed the validator; every line is assembled first and printed once,
 at the end, so a failure prints no manifest at all.
     0   MANIFEST_OK -- the manifest line is usable.
     2   MANIFEST_ERROR -- no usable manifest; nothing printed may be used.
+[V4 final, revision 18] Right before the manifest line, MANIFEST_OK output
+has one `input: <json>` line: the options as parsed (mode, sensitivity,
+domains, factorAdjustment, evidence) and each given file, as the path
+given and the sha256 of the bytes read (none_gate.input_line). It does not
+show that the command ran.
 The MANIFEST_OK / MANIFEST_ERROR line is the signal to trust: a pipe in
 the caller's command can hide the exit code. Like produce_manifest(), it
 uses Jev (one network call) when TYPESAFE_API_KEY is set.
@@ -147,6 +157,8 @@ def _none_gate(args) -> int:
         print(f"reason: {reason}")
     for item in decision.unread:
         print(f"unread: {item}")
+    if action in (none_gate.STOP_NONE, none_gate.TARGETED_EXCEPTION):
+        print(f"input: {none_gate.input_line(args, decision.digests)}")
     for rel, text, sha, lines in plays or ():
         print(none_gate.play_block(rel, text, sha, lines))
     if manifest is not None:
@@ -201,7 +213,8 @@ def _manifest(args) -> int:
         from . import orchestrator
         from .validator import Classification
         opts, files = _manifest_args(args)
-        texts, problems = none_gate.read_scope_texts(files, root=opts["root"])
+        digests = {}
+        texts, problems = none_gate.read_scope_texts(files, root=opts["root"], digests=digests)
         unread = [x for x in problems if "cannot be decoded reliably" not in x]
         if unread:
             raise ValueError("files could not be read: " + "; ".join(unread))
@@ -219,6 +232,9 @@ def _manifest(args) -> int:
         lines = ["MANIFEST_OK", f"producedBy: {res.produced_by}", f"jevOutcome: {res.jev_outcome}"]
         lines += [f"reason: {r}" for r in res.audit.get("signalFloor", [])]
         lines += [f"undecodable: {x}" for x in problems if x not in unread]
+        lines.append("input: " + none_gate.input_line(
+            files, digests, mode=opts["mode"], sensitivity=opts["sensitivity"], domains=opts["domains"],
+            factorAdjustment=opts["factor_adjustment"], evidence=opts["evidence"]))
         lines.append(f"manifest: {none_gate.manifest_line(m)}")
         out = "\n".join(lines)
     except Exception as exc:  # noqa: BLE001 -- any failure: no manifest is printed

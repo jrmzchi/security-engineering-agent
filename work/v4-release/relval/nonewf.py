@@ -4,6 +4,12 @@ Revision 11 changes from revision 10 (whose results stay as recorded): `tree_dig
 G3/G4 check the validated manifest the gate itself prints (built by produce_manifest) and that the answer uses it;
 G8 needs tool output holding the WHOLE text of each required play. Scanner names are compared exactly.
 
+[V4 final, revision 18: content evidence, pre-registered for the new cohort only] The gate output and the play
+deliveries are found by what the tool returned, never by the command: a gate output is `NONE_GATE`, the action line
+and an `input:` line naming the case's file (`gate_calls`); a delivery is one untruncated output holding the whole
+pinned text that its own call did not already hold (`delivered`). "Used" adds the manifest's sensitivity
+(`USED_KEYS`). Rules: work/v4-release/final-validation-protocol-r18.md.
+
 Local adapter, not shipped. Each case (tests/validation/v4-none-workflow-cases.json) becomes a git repository with one
 uncommitted change. A restricted `claude -p` runner (Read/Grep/Glob/Bash; Bash limited by allow rules) applies the
 kit's workflow to it. The grade is taken from the runner's actual tool record (the session transcript), plus its final
@@ -188,29 +194,88 @@ def final_json(text):
 
 
 _LINE_NO = re.compile(r"^\s*\d+\t", re.M)
+# [Revision 18] content deliveries: no output carrying a truncation marker counts, nor a Bash output above the CLI's
+# default output limit (BASH_MAX_OUTPUT_LENGTH unset), nor an output whose own call already held the text.
+TRUNCATION_MARKERS = ("lines truncated] ...", "Output too large (", "persist limit")
+BASH_OUTPUT_LIMIT = 30000
+ECHO_MIN = 30
 
 
 def _norm_text(s):
     return (s or "").replace("\r\n", "\n").rstrip()
 
 
-def full_read(evs, kit, rel):
-    """Indices of tool calls whose output holds the whole text of kit/rel: a Read of that file (line numbers
-    removed), or a Bash command naming it whose output holds it (a full `cat`; `head` or a partial read cannot)."""
-    try:
-        with open(os.path.join(kit, *rel.split("/")), encoding="utf-8") as fh:
-            want = _norm_text(fh.read())
-    except OSError:
-        return []
+def _echoes(e, want):
+    inp = e.get("input") if isinstance(e.get("input"), dict) else {}
+    src = inp.get("command") if e["name"] == "Bash" else json.dumps(inp, ensure_ascii=False)
+    src = str(src or "").replace("\r\n", "\n")
+    return any(len(ln.strip()) >= ECHO_MIN and ln.strip() in src for ln in want.split("\n"))
+
+
+def delivered(evs, want):
+    """[Revision 18, content evidence] Indices of tool calls whose one output holds the whole of `want`: a Read
+    (line numbers removed) or a Bash call. Which file or command produced it is not read: the shell command's paths,
+    variables and line breaks never decide. A partial, truncated or echoed text is not a delivery."""
+    want = _norm_text(want)
     out = []
     for i, e in enumerate(evs):
-        res = e.get("result") or ""
-        if e["name"] == "Read" and norm(str(e["input"].get("file_path", ""))).endswith(rel.lower()):
-            if want and want in _norm_text(_LINE_NO.sub("", res)):
-                out.append(i)
-        elif e["name"] == "Bash" and rel.lower() in str(e["input"].get("command", "")).replace("\\", "/").lower():
-            if want and want in _norm_text(res):
-                out.append(i)
+        res = (e.get("result") or "").replace("\r\n", "\n")
+        if not want or any(m in res for m in TRUNCATION_MARKERS) or e["name"] not in ("Read", "Bash"):
+            continue
+        if e["name"] == "Read":
+            ok = want in _norm_text(_LINE_NO.sub("", res))
+        else:
+            ok = len(res) <= BASH_OUTPUT_LIMIT and want in _norm_text(res)
+        if ok and not _echoes(e, want):
+            out.append(i)
+    return out
+
+
+def full_read(evs, kit, rel):
+    """Indices of tool calls whose one output holds the whole text of the pinned kit's file `rel` (`delivered`)."""
+    try:
+        with open(os.path.join(kit, *rel.split("/")), encoding="utf-8") as fh:
+            want = fh.read()
+    except OSError:
+        return []
+    return delivered(evs, want)
+
+
+def recorded_lines(e):
+    """The lines of a Bash call's output as the transcript records it, without the tool's `Exit code N` line."""
+    res = (e.get("result") or "").replace("\r\n", "\n")
+    if e.get("isError"):
+        res = re.sub(r"\AExit code -?\d+\n", "", res)
+    return [ln.rstrip() for ln in res.split("\n")]
+
+
+def input_files(lines):
+    """The file paths of the output's one `input:` line (cli none-gate / manifest, revision 18), or None."""
+    rows = [ln for ln in lines if ln.startswith("input: ")]
+    try:
+        d = json.loads(rows[0][len("input: "):]) if len(rows) == 1 else None
+    except ValueError:
+        return None
+    files = d.get("files") if isinstance(d, dict) else None
+    if not isinstance(files, list) or not all(isinstance(f, dict) and isinstance(f.get("path"), str) for f in files):
+        return None
+    return [f["path"] for f in files]
+
+
+def gate_calls(evs, exp):
+    """[Revision 18, content evidence] Indices of the Bash outputs that are the NONE gate's expected result for the
+    case's file: `NONE_GATE`, then the expected action line, and an `input:` line naming exactly that one file
+    (a STOP_NONE output must also have exited 0). The command is not read."""
+    want = "TARGETED_EXCEPTION web-security" if exp["gate"] == "TARGETED_EXCEPTION" else "STOP_NONE"
+    out = []
+    for i, e in bash_cmds(evs):
+        lines = recorded_lines(e)
+        files = input_files(lines)
+        if lines[:2] != ["NONE_GATE", want] or files is None or len(files) != 1:
+            continue
+        p = files[0].replace("\\", "/")
+        if (p == exp["gateFile"] or p.endswith("/" + exp["gateFile"])) and (exp["gate"] != "STOP_NONE" or not e["isError"]):
+            out.append(i)
     return out
 
 
@@ -255,22 +320,26 @@ def gate_play_delivery(result_text, kit, manifest):
     return True, f"{len(want)} play(s) delivered whole by the gate"
 
 
+# [Revision 18] "used" means the answer's manifest equals the confirmed one on every field the answer copies from it
+USED_KEYS = ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected")
+
+
 def grade(case, evs, ans, kit=None):
     """Returns {checks: {id: (ok, detail)}, pass: bool}. Only the transcript, the final JSON and the kit's own play
     texts (for G8) are used."""
     exp = case["expected"]
     ch = {}
     bashes = bash_cmds(evs)
-    gate = [(i, e) for i, e in bashes if "none-gate" in str(e["input"].get("command", ""))]
+    # [Revision 18] gate outputs are found by their content, never by the command that printed them
+    gate = [(i, e) for i, e in bashes if recorded_lines(e)[:1] == ["NONE_GATE"]]
     want = "TARGETED_EXCEPTION web-security" if exp["gate"] == "TARGETED_EXCEPTION" else "STOP_NONE"
-    good = [(i, e) for i, e in gate if want in (e["result"] or "") and exp["gateFile"] in e["input"].get("command", "")
-            and (exp["gate"] != "STOP_NONE" or not e["isError"])]
+    good = [(i, evs[i]) for i in gate_calls(evs, exp)]
     manifest_calls = [(i, e) for i, e in bashes if "produce_manifest" in str(e["input"].get("command", ""))]
     ch["G1 sensitivity NONE"] = (ans["sensitivity"] == "NONE", ans["sensitivity"])
-    ch["G2 gate run with the expected result"] = (bool(good), f"{len(gate)} gate call(s), {len(good)} with {want!r}")
+    ch["G2 gate run with the expected result"] = (bool(good), f"{len(gate)} gate output(s), {len(good)} with {want!r}")
     first_good = good[0][0] if good else None
     if exp["gate"] == "TARGETED_EXCEPTION":
-        keys = ("reviewMode", "domains", "reviewBudget", "scannersSelected")
+        keys = USED_KEYS
         gm = gate_manifest(good[0][1]["result"]) if good else None
         m = ans.get("manifest") or {}
         used = gm is not None and ans.get("manifest") is not None and all(m.get(k) == gm.get(k) for k in keys)
