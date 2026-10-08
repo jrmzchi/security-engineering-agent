@@ -105,7 +105,8 @@ The user decided (2026-10-08) to remove item 7 from the backlog, with this recor
   both, they are identical. Re-checked on 2026-10-08 at `8b3230b`.
 - **The fix** (`7c4bea1`). Both writes use one fixed clock. The assertion (only the key order differs, so the bytes
   must not) is unchanged, and no sleep or timeout was changed.
-- **Scope: only that test's instability is resolved.** Product behaviour did not change. The 2026-09-23 failure kept
+- **Scope: only that test's instability is resolved.** The fix changed only the test; the product behaviour it
+  checks did not change. (The same commit also changed `store.py` for an unrelated reason, the Windows path depth.) The 2026-09-23 failure kept
   no test name and no traceback, so it cannot be shown to have been this test. The other timing-sensitive tests in
   this row are not shown to be stable by this fix. A future failure still keeps its verbose output and leads to a
   root-cause analysis, as the row says.

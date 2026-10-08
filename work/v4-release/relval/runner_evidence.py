@@ -215,8 +215,9 @@ def verify_case(suite, case, evs, ans, kit, target, kitcli, python, env, N, RU=N
         return record(i, *check_decisive_output(evs[i], sub, kit, target, change_file, kitcli, python, env))
 
     def need_any(label, idx, *, after=None):
-        """The adapter's own content deliveries, at the required point. The first one is recorded."""
-        idx = [i for i in idx if after is None or i > after]
+        """The adapter's own content deliveries, at the required point: issued after `after`'s output came back
+        (N.issued_after). The first one is recorded."""
+        idx = [i for i in idx if after is None or N.issued_after(evs, i, after)]
         if idx:
             record(idx[0], True, f"evidence: content. {label}: the whole pinned text in one tool output")
         else:

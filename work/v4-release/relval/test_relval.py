@@ -603,14 +603,25 @@ class Revision18ContentEvidence(unittest.TestCase):
             "a python -c wrapper": f'python -c "import runpy,sys; sys.argv=[\'cli\']+sys.argv[1:]; runpy.run_module(\'tools.context_manifest.cli\')" {q}',
         }
 
+    @staticmethod
+    def seq(evs):
+        """The events one after another, as a transcript records sequential calls: each call, then its result."""
+        out = []
+        for k, e in enumerate(evs):
+            out.append(dict(e, usePos=e.get("usePos", 2 * k + 1), resultPos=e.get("resultPos", 2 * k + 2)))
+        return out
+
     def ru3(self, evs, ans):
-        return RE.verify_case("ru3", {"change": {"file": "app.py"}}, evs, ans, self.kit, self.target, self.kitcli,
-                              sys.executable, self.env, self.RU.N, self.RU)
+        return RE.verify_case("ru3", {"change": {"file": "app.py"}}, self.seq(evs), ans, self.kit, self.target,
+                              self.kitcli, sys.executable, self.env, self.RU.N, self.RU)
+
+    def grade(self, evs, ans):
+        return self.RU.grade_review({"caseId": "RU-3"}, self.seq(evs), ans, kit=_n(self.kit))
 
     def nwf(self, evs, gate="TARGETED_EXCEPTION", change="Program.cs", finding=None):
         case = {"expected": {"gate": gate, "gateFile": change, "finding": finding}, "change": {"file": change}}
-        return RE.verify_case("nonewf", case, evs, {}, self.kit, self.target, self.kitcli, sys.executable, self.env,
-                              self.N)
+        return RE.verify_case("nonewf", case, self.seq(evs), {}, self.kit, self.target, self.kitcli, sys.executable,
+                              self.env, self.N)
 
     def answer(self, **change):
         m = {k: self.man.get(k) for k in ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected")}
@@ -628,7 +639,7 @@ class Revision18ContentEvidence(unittest.TestCase):
                 res = self.ru3(evs, self.answer())
                 self.assertTrue(res["confirmed"], res)
                 self.assertEqual((res["evidence"], res["executionEvidence"][:15]), ("content", "not established"))
-                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(), kit=_n(self.kit))
+                g = self.grade(evs, self.answer())
                 self.assertTrue(g["checks"]["R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"][0], g)
                 self.assertTrue(g["checks"]["R3 each selected domain's play delivered whole after the manifest"][0], g)
 
@@ -650,7 +661,7 @@ class Revision18ContentEvidence(unittest.TestCase):
             m = re.search(r"^manifest: (.*)$", out, re.M)
             om = json.loads(m.group(1)) if m else {}
             ans = self.answer(**{k: om.get(k) for k in self.N.USED_KEYS})
-            g = self.RU.grade_review({"caseId": "RU-3"}, [e], ans, kit=_n(self.kit))
+            g = self.grade([e], ans)
             return g["checks"][r2][0], self.ru3([e], ans)
         for why, out in forged.items():
             with self.subTest(why=why):
@@ -701,7 +712,7 @@ class Revision18ContentEvidence(unittest.TestCase):
         for field, value in (("reviewBudget", "STANDARD"), ("domains", ["authentication", "api-security"]),
                              ("sensitivity", "MODERATE"), ("scannersSelected", [])):
             with self.subTest(field=field):
-                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(**{field: value}), kit=_n(self.kit))
+                g = self.grade(evs, self.answer(**{field: value}))
                 self.assertFalse(g["checks"][key][0], g)
                 self.assertEqual(self.RU.manifest_source(evs, self.answer(**{field: value})["manifest"]), (None, None))
 
@@ -740,7 +751,7 @@ class Revision18ContentEvidence(unittest.TestCase):
                               ("whole after it", [man, dict(early, id="r2")], True)):
             with self.subTest(order=name):
                 self.assertEqual(self.ru3(evs, self.answer())["confirmed"], ok)
-                g = self.RU.grade_review({"caseId": "RU-3"}, evs, self.answer(), kit=_n(self.kit))
+                g = self.grade(evs, self.answer())
                 self.assertEqual(g["checks"][key][0], ok)
 
     def test_r7_is_the_whole_procedure_and_the_gate_by_content(self):
@@ -755,7 +766,7 @@ class Revision18ContentEvidence(unittest.TestCase):
 
         def r7(*extra, answer=ans):
             evs = [man, auth, *extra]
-            return (self.RU.grade_review({"caseId": "RU-3"}, evs, answer, kit=_n(self.kit))["checks"][k7][0],
+            return (self.grade(evs, answer)["checks"][k7][0],
                     self.ru3(evs, answer)["confirmed"])
         g = self.bash('cat "$KIT/plays/security-gate.md"', 0, gate, i="g")
         self.assertEqual(r7(self.bash(var, 0, proc, i="p"), g), (True, True))
@@ -795,6 +806,53 @@ class Revision18ContentEvidence(unittest.TestCase):
         self.assertTrue(ok["confirmed"], ok)
         self.assertFalse(self.nwf([good, self.bash("cat a", 0, fv[:500], i="v"), self.bash("cat b", 0, sg, i="s")],
                                   finding=finding)["confirmed"])
+
+
+    def test_a_play_issued_in_parallel_with_the_manifest_is_not_after_it(self):
+        """[revision 18 review, open point 1] Both calls are issued in one turn, before the manifest output exists."""
+        play = os.path.join(self.kit, "plays", "authentication.md")
+        man = dict(self.bash("python -m tools.context_manifest.cli manifest", self.mcode, self.mout, i="m"),
+                   usePos=1, resultPos=3)
+        read = dict(self.read(play, self.text("plays/authentication.md"), i="r"), usePos=2, resultPos=4)
+        key = "R3 each selected domain's play delivered whole after the manifest"
+        self.assertFalse(self.grade([man, read], self.answer())["checks"][key][0])
+        self.assertFalse(self.ru3([man, read], self.answer())["confirmed"])
+        later = dict(read, id="r2", usePos=5, resultPos=6)
+        self.assertTrue(self.grade([man, read, later], self.answer())["checks"][key][0])
+        self.assertTrue(self.ru3([man, read, later], self.answer())["confirmed"])
+        self.assertFalse(self.N.issued_after([{"usePos": 1}, {"usePos": 2}], 1, 0), "no result: never after")
+
+    def test_g3_b_needs_the_play_issued_after_the_gate_output(self):
+        """[revision 18 review, open point 1] The adapter's G3 (b), when the gate output itself does not deliver."""
+        play = self.text("plays/web-security.md")
+        partial = self.gout.replace(play, "\n".join(play.split("\n")[:80]) + "\n")
+        gm = self.N.gate_manifest(partial)
+        keys = ("reviewMode", "sensitivity", "domains", "reviewBudget", "scannersSelected", "coverageGaps")
+        ans = {"sensitivity": "NONE", "manifest": {k: gm.get(k) for k in keys}, "findings": [], "securityGate": None,
+               "report": "web-security: no finding."}
+        case = {"caseId": "NW-T", "expected": {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs", "domains": gm["domains"],
+                             "reviewBudget": gm["reviewBudget"], "scannersSelected": gm["scannersSelected"],
+                             "coverageGapsInclude": [], "finding": None, "reportNames": ["web-security"],
+                             "securityGate": [None, "PASS"]}}
+        g3 = "G3 validated gate manifest, used by the review"
+        gate = dict(self.bash("python -m tools.context_manifest.cli none-gate Program.cs", 1, partial, i="g"),
+                    usePos=1, resultPos=3)
+        read = dict(self.read(os.path.join(self.kit, "plays", "web-security.md"), play, i="r"), usePos=2, resultPos=4)
+        self.assertFalse(self.N.grade(case, [gate, read], ans, kit=_n(self.kit))["checks"][g3][0])   # parallel
+        later = dict(read, id="r2", usePos=5, resultPos=6)
+        self.assertTrue(self.N.grade(case, [gate, read, later], ans, kit=_n(self.kit))["checks"][g3][0])
+
+    def test_a_variable_built_gate_call_and_an_unrelated_read_path_count(self):
+        """[revision 18 review, Minor 3] Neither the gate's file nor the Read path appears literally."""
+        cmd = 'F=Program$(echo .cs); T="$PWD"; cd "$KIT" && python -m tools.context_manifest.cli none-gate --root "$T" "$F"'
+        self.assertNotIn("Program.cs", cmd)
+        self.assertNotIn("none-gate Program.cs", cmd)
+        evs = [self.bash(cmd, self.gcode, self.gout, i="g")]
+        self.assertEqual(self.N.gate_calls(evs, {"gate": "TARGETED_EXCEPTION", "gateFile": "Program.cs"}), [0])
+        self.assertTrue(self.nwf(evs)["confirmed"])
+        fv = self.text("plays/finding-validation.md")
+        unrelated = self.read(os.path.join(self.d, "notes", "copy-of-something.txt"), fv, i="v")
+        self.assertEqual(self.N.full_read([unrelated], _n(self.kit), "plays/finding-validation.md"), [0])
 
 
 class PlanBinding(unittest.TestCase):

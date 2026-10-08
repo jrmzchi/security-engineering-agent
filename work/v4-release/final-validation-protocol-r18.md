@@ -40,8 +40,9 @@ names, or a Read call's `file_path` to decide whether content was delivered.
 adapter finds it by its content alone:
 - **R2:** the first output that exited 0 and holds `MANIFEST_OK`, one `input:` line and a validated `manifest:` line,
   and whose manifest the answer uses (`realuse5.manifest_source`);
-- **G2:** the first output that is `NONE_GATE`, then the expected action line, with an `input:` line naming exactly
-  the case's file (`nonewf.gate_calls`). A STOP_NONE output must also have exited 0.
+- **G2:** the first output that is `NONE_GATE`, then the expected action line, with an `input:` line naming one
+  file whose path ends with the case's file name (`nonewf.gate_calls`). A STOP_NONE output must also have exited 0.
+  The launcher then requires exactly the case's changed file under the pinned target (rule 1 below).
 
 The launcher confirms such an output only when all of the following hold (`runner_evidence.check_decisive_output`):
 1. **The input is the case's pinned input.** The output's `input:` line names exactly one file. That file, resolved
@@ -73,7 +74,10 @@ Bash output that holds the whole pinned kit text (`nonewf.delivered`), with thes
 Which file or command produced the text is not checked. G3 (a) is unchanged: the confirmed gate output itself
 delivers the play.
 
-**Timing.**
+**Timing.** "After an output" means that the delivering call was **issued after that output came back**: its
+position in the transcript comes after the position of the earlier call's result (`nonewf.issued_after`). A call
+issued in the same turn, in parallel, before the output existed, is never "after" it. [Revision 18 review, open
+point 1: comparing only the order in which calls were issued would have counted such a parallel call.]
 - R3 counts only after the confirmed manifest output.
 - G3 (b) counts only after the first good gate output.
 - R7 (the procedure and the gate play) and G8 count anywhere before the final answer. Every tool output comes before
@@ -199,23 +203,35 @@ problem at once. These rules apply:
    has an outcome is re-run, whether that outcome is a valid FAILED, an UNCONFIRMED or NOT_OBTAINED.
 2. Every result after the first miss is reported as **DIAGNOSTIC**. It never changes the release gate, and no
    diagnostic pass counts toward a release.
-3. A stop that makes results untrustworthy ends the whole sequence, and no diagnostics follow it:
-   - a launcher `STOP:` of any kind (closure, pins, binding, a kit or input change);
+3. A stop that makes results untrustworthy ends every remaining **model** step, and no model diagnostics follow it:
+   - a launcher `STOP:` of any kind (closure, pins, binding, a kit or input change), except the canary stop of
+     rule 4;
    - an adapter's hard stop (context, isolation, tools, model or effort, identity, modification, leakage);
    - any sign of a credential leak.
-4. The launcher's own canary rule is unchanged: if RV-30 or RV-31 is not PASS, run-all does not start, so the 52
-   cases are not run. The repeats and the product gates still run as diagnostics.
-5. The deterministic product gates run in full in every case.
-6. The report gives the release gate first, with the step that missed. The diagnostics come after it, separately.
+4. The canary stop is the one exception to rule 3. The launcher's canary rule is unchanged: if RV-30 or RV-31 is not
+   PASS, it prints `STOP: canary ...` and run-all does not start, so the 52 cases are not run. That stop is a missed
+   step, not a sign that the harness is untrustworthy, so the repeats and the product gates still run, as
+   diagnostics.
+5. The deterministic product gates do not depend on any model run. They run in full in every case, also after a
+   rule-3 stop. After the first miss, their results are diagnostics too.
+6. **A machine-written `MET` is not a pass after the first miss.** Each base's `launcher-summary.json` reports only
+   that base's own cases. After the first miss, any `"gate": "MET"` in any of them is a DIAGNOSTIC result and never a
+   release pass. The release result is the one in the report (rule 7). [Revision 18 review, Minor 4]
+7. The report gives the release gate first, with the step that missed. The diagnostics come after it, separately.
 
 ## 7. Disclosed limits
 
 - **Content is not execution.** An output that the runner obtained some other way, but that equals the trusted
   re-computation for the pinned input, is accepted. So is a genuine output computed on another copy of the same
-  bytes. That is what content evidence means; §2 lists what it cannot support.
+  bytes under the same relative path (an absolute path to a copy is refused by rule 1). That is what content evidence means; §2 lists what it cannot support.
 - **The echo check is a literal-text heuristic.** It catches a command that already contains the text. An escaped,
   encoded or computed reproduction is not caught. Such a reproduction is content-identical, which content evidence
   accepts anyway.
+- **A decisive output must stand alone.** Its whole tool output must equal the trusted re-computation. A runner that
+  adds text to the same output (for example `; echo "exit=$?"`, or a second command) or hides the exit status
+  (`| cat`, `| tee`) leaves a possibly correct output unconfirmable, and the case is
+  `NOT_PASS_EVIDENCE_UNCONFIRMED`. This is the strict direction, chosen on purpose and not relaxed. [Revision 18
+  review, structural risk]
 - **Timing.** R7 and G8 are checked only as "before the final answer". When a candidate's validation started is not
   observable.
 - **Delivery is not comprehension.** The rest of the grader still judges the answer.

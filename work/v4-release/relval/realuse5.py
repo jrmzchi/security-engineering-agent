@@ -43,7 +43,7 @@ above.)
   - the independent reviewer confirms that it read a kit file holding the procedure. The path must resolve inside the
     kit, and any `..` is refused.
 - **No output with a truncation marker counts.**
-- The security-gate read and the gate value are kept as in revision 12.
+- The security-gate play delivery and the gate value are kept as in revision 12.
 - This shows that the procedure was delivered, not that the agent applied it.
 
 **One formal attempt and one reviewer session. Neither is retried.**
@@ -204,8 +204,8 @@ def r7_final(r7):
     or skill delivered whole, and a gate value of PASS or BLOCK."""
     if r7 is None:
         return True, "no CONFIRMED finding"
-    ok = bool(r7["delivered"]) and r7["gateRead"] and r7["gate"] in ("PASS", "BLOCK")
-    return ok, f"procedure deliveries={len(r7['delivered'])} gate read={r7['gateRead']} gate={r7['gate']}"
+    ok = bool(r7["delivered"]) and r7["gateDelivered"] and r7["gate"] in ("PASS", "BLOCK")
+    return ok, f"procedure deliveries={len(r7['delivered'])} gate play delivered={r7['gateDelivered']} gate={r7['gate']}"
 
 
 # ------------------------------------------------------------------ mechanical grade (R5 pending)
@@ -224,7 +224,7 @@ def grade_review(case, evs, ans, kit=None):
     ch["R2 manifest output (content: exit 0, MANIFEST_OK, validated), used by the answer"] = (
         src is not None and m.get("reviewMode") == "TARGETED" and bool({"authentication", "api-security"} & set(domains)),
         f"{len(calls)} manifest output(s); used index {src}; answer {m.get('reviewMode')} {domains} {m.get('reviewBudget')}")
-    missing = [d for d in domains if not (src is not None and any(i > src for i in N.full_read(evs, kit, f"plays/{d}.md")))]
+    missing = [d for d in domains if not (src is not None and any(N.issued_after(evs, i, src) for i in N.full_read(evs, kit, f"plays/{d}.md")))]
     ch["R3 each selected domain's play delivered whole after the manifest"] = (bool(domains) and not missing,
                                                                               f"not delivered: {missing}")
     selected = [str(s) for s in (m.get("scannersSelected") or [])]
@@ -240,7 +240,7 @@ def grade_review(case, evs, ans, kit=None):
     r7 = None
     if any(f.get("status") == "CONFIRMED" for f in ans["findings"]):
         sg = bool(N.full_read(evs, kit, "plays/security-gate.md") or N.full_read(evs, kit, "skills/security-gate/SKILL.md"))
-        r7 = {"delivered": [evs[i]["id"] for i in procedure_deliveries(evs, kit)], "gateRead": sg,
+        r7 = {"delivered": [evs[i]["id"] for i in procedure_deliveries(evs, kit)], "gateDelivered": sg,
               "gate": ans["securityGate"]}
         checks[K7] = list(r7_final(r7))
     return {"checks": checks, "pass": None, "r7": r7, "selection": (

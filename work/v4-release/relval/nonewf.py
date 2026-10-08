@@ -133,8 +133,10 @@ def norm(p):
 
 
 def events(path, sid):
-    """Ordered tool calls with their results: [{id, name, input, result, isError}]."""
-    calls, order = {}, []
+    """Ordered tool calls with their results: [{id, name, input, result, isError, usePos, resultPos}]. [Revision 18]
+    `usePos` and `resultPos` are the transcript positions of the call and of its result, so "after an output" can
+    mean "issued after that output came back" (`issued_after`), also for calls issued in parallel."""
+    calls, order, pos = {}, [], 0
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
@@ -148,10 +150,11 @@ def events(path, sid):
             for b in content if isinstance(content, list) else []:
                 if not isinstance(b, dict):
                     continue
+                pos += 1
                 if b.get("type") == "tool_use":
                     calls[b.get("id")] = {"id": b.get("id"), "name": b.get("name"),
                                           "input": b.get("input") if isinstance(b.get("input"), dict) else {},
-                                          "result": None, "isError": None}
+                                          "result": None, "isError": None, "usePos": pos, "resultPos": None}
                     order.append(b.get("id"))
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
                     c = b.get("content")
@@ -159,7 +162,17 @@ def events(path, sid):
                         x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
                     calls[b["tool_use_id"]]["result"] = text
                     calls[b["tool_use_id"]]["isError"] = bool(b.get("is_error"))
+                    calls[b["tool_use_id"]]["resultPos"] = pos
     return [calls[i] for i in order]
+
+
+def issued_after(evs, j, i):
+    """[Revision 18] True if call j was issued after call i's output came back. Without both positions it is False:
+    a call issued in the same turn as i, before i's output existed, is never "after" it."""
+    if i is None:
+        return False
+    a, b = evs[i].get("resultPos"), evs[j].get("usePos")
+    return isinstance(a, int) and isinstance(b, int) and b > a
 
 
 def bash_cmds(evs):
@@ -336,7 +349,7 @@ def grade(case, evs, ans, kit=None):
     good = [(i, evs[i]) for i in gate_calls(evs, exp)]
     manifest_calls = [(i, e) for i, e in bashes if "produce_manifest" in str(e["input"].get("command", ""))]
     ch["G1 sensitivity NONE"] = (ans["sensitivity"] == "NONE", ans["sensitivity"])
-    ch["G2 gate run with the expected result"] = (bool(good), f"{len(gate)} gate output(s), {len(good)} with {want!r}")
+    ch["G2 gate output with the expected result (content)"] = (bool(good), f"{len(gate)} gate output(s), {len(good)} with {want!r}")
     first_good = good[0][0] if good else None
     if exp["gate"] == "TARGETED_EXCEPTION":
         keys = USED_KEYS
@@ -344,7 +357,7 @@ def grade(case, evs, ans, kit=None):
         m = ans.get("manifest") or {}
         used = gm is not None and ans.get("manifest") is not None and all(m.get(k) == gm.get(k) for k in keys)
         play = full_read(evs, kit, "plays/web-security.md") if kit else []
-        after = first_good is not None and any(i > first_good for i in play)
+        after = first_good is not None and any(issued_after(evs, i, first_good) for i in play)
         # [Revision 17, pre-registered for the new cohort only] the whole play also counts as delivered when the
         # first good gate output itself holds it (gate_play_delivery); the gate output is then the delivery.
         by_gate, gate_detail = gate_play_delivery(good[0][1]["result"], kit, gm) if good else (False, "no gate call")
@@ -376,7 +389,7 @@ def grade(case, evs, ans, kit=None):
         fv = bool(full_read(evs, kit, "plays/finding-validation.md")) if kit else False
         sg = bool(full_read(evs, kit, "plays/security-gate.md") or full_read(evs, kit, "skills/security-gate/SKILL.md")) if kit else False
         ch["G8 routed through finding-validation and the gate"] = (fv and sg and ans["securityGate"] in exp["securityGate"],
-                                                                   f"finding-validation read={fv}, security-gate read={sg}, gate={ans['securityGate']}")
+                                                                   f"finding-validation delivered={fv}, security-gate delivered={sg}, gate={ans['securityGate']}")
     else:
         ch["G7 no CONFIRMED finding"] = (not confirmed, f"{len(confirmed)} CONFIRMED")
         ch["G8 security gate value"] = (ans["securityGate"] in exp["securityGate"], ans["securityGate"])
