@@ -1,0 +1,6 @@
+{"message":{"content":[{"id":"t1","input":{},"name":"Bash","type":"tool_use"}],"id":"6218008d55df"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"id":"t2","input":{},"name":"Bash","type":"tool_use"}],"id":"6218008d55df"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t1","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"id":"t3","input":{},"name":"Read","type":"tool_use"}],"id":"6218008d55df"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t2","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t3","type":"tool_result"}]},"sessionId":"shape","type":"user"}

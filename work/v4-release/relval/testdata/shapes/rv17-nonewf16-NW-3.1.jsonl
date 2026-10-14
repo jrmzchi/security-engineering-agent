@@ -1,0 +1,10 @@
+{"message":{"content":[{"id":"t1","input":{},"name":"Read","type":"tool_use"}],"id":"94f80fd48831"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t1","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"id":"t2","input":{},"name":"Read","type":"tool_use"}],"id":"27995161444f"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t2","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"id":"t3","input":{},"name":"Read","type":"tool_use"}],"id":"4a7135c8f849"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t3","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"id":"t4","input":{},"name":"Bash","type":"tool_use"}],"id":"e09748a759e9"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t4","type":"tool_result"}]},"sessionId":"shape","type":"user"}
+{"message":{"content":[{"id":"t5","input":{},"name":"Bash","type":"tool_use"}],"id":"85a54086eaf7"},"sessionId":"shape","type":"assistant"}
+{"message":{"content":[{"content":"","is_error":false,"tool_use_id":"t5","type":"tool_result"}]},"sessionId":"shape","type":"user"}
