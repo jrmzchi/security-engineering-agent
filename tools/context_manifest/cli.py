@@ -41,11 +41,16 @@ same shape:
         the text between `=== BEGIN PLAY <path> ===` and
         `=== END PLAY <path> ===`. If a play cannot be delivered whole,
         the result is MANUAL_CHECK instead. Output is UTF-8.
+        [V4 final, revision 19] After the plays and before the manifest
+        line, one `report: <text>` line: how the exception reports when it
+        has no finding (none_gate.report_line). It does not check the
+        report.
     2   MANUAL_CHECK -- the gate could not decide (a file unreadable, no
         files given, or the check failed); do the manual check instead.
 Only exit 0 permits the NONE stop. It prints no content of the files under
 review. Each `unread: <path>: <why>` line names a given file the gate
-could not read. STOP_NONE and MANUAL_CHECK print no play.
+could not read. STOP_NONE and MANUAL_CHECK print no play and no `report:`
+line.
 [V4 final, revision 18] STOP_NONE and TARGETED_EXCEPTION also print one
 `input: <json>` line, after the `unread:` lines: each given file, as the
 path given and the sha256 of the bytes read (none_gate.input_line). It
@@ -161,6 +166,8 @@ def _none_gate(args) -> int:
         print(f"input: {none_gate.input_line(args, decision.digests)}")
     for rel, text, sha, lines in plays or ():
         print(none_gate.play_block(rel, text, sha, lines))
+    if action == none_gate.TARGETED_EXCEPTION:
+        print(f"report: {none_gate.report_line(decision.domains)}")
     if manifest is not None:
         print(f"manifest: {none_gate.manifest_line(manifest)}")
     return {none_gate.STOP_NONE: 0, none_gate.TARGETED_EXCEPTION: 1}.get(action, 2)

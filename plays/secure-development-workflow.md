@@ -73,8 +73,9 @@ NONE     -> stop here. No design, no review, no scanner, no summary.
             exception runs the manifest's scanners for that domain
             only (an unavailable one goes to coverageGaps), validates
             and gates a finding, and reports one line when there is
-            none. Details: plays/security-change-detection.md's NONE
-            action.
+            none: that domain only, no verdict on the change as a
+            whole ("no issues", "safe to commit"). Details:
+            plays/security-change-detection.md's NONE action.
 LOW      -> lightweight diff check only (plays/security-change-detection.md).
 MODERATE -> targeted review: load only the relevant play(s)/reference(s);
             also check skills/security-design's own activation list

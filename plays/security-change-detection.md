@@ -106,7 +106,13 @@ call it: this step is where it is required.
 - no finding: one line naming the check (the signal-pair exception and
   its domain), the files it covered (and any it could not read) and the
   result, with any `coverageGaps`. Make no claim about other domains: the change was not
-  reviewed for them.
+  reviewed for them. **`[V4 final]`** That line is the whole report, for
+  example: `Signal-pair exception, web-security only: reviewed Program.cs
+  against its play; no web-security finding; coverage gaps: semgrep. Other
+  domains were not reviewed.` Do not close with a verdict on the change
+  as a whole ("no issues found", "secure", "safe to commit"): nothing
+  outside that domain was checked. The gate's `report:` line repeats this
+  rule next to its result.
 
 ### LOW
 

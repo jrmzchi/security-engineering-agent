@@ -181,6 +181,28 @@ Temp file left world-readable when it contains sensitive data
 Temp file not deleted after use (leaves sensitive data on disk)
 ```
 
+## File and directory permissions (CWE-276 / CWE-732)
+
+**`[V4 final]`** Who else can read or write a stored file depends on the
+mode it was created with, the process umask and every parent directory.
+Judge it on the code and configuration the review scope contains
+(`plays/finding-validation.md`'s rule for code outside the scope):
+
+```text
+A file or directory created without an explicit mode (open(...),
+    os.makedirs(...), File.Create(...)) gets the platform default narrowed
+    by the process umask; the umask, the parent directories and who else
+    has an account on the host are deployment facts
+    -> those facts not in the scope: NEEDS_VERIFICATION, naming them
+       (e.g. "whether other local users can read the uploads depends on
+       the service's umask and UPLOAD_ROOT's permissions, which are not
+       shown"). Not CONFIRMED on an assumed umask, and not REJECTED
+       because a usual umask is restrictive either
+    -> the scope shows the permissions that result (an os.chmod, an
+       os.umask, a systemd UMask=, a Dockerfile, the parent directory's
+       own creation): judge on that evidence
+```
+
 ## File deletion
 
 Deleting a path built from user input needs the same containment check as

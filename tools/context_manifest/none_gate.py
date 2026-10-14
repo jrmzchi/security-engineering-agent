@@ -39,6 +39,10 @@ that the agent read, understood or followed the play.
 [V4 final, revision 18] A decision also carries the sha256 of each file's bytes as read (`digests`). The CLI prints
 them in an `input:` line (`input_line`), so the output says which inputs it was computed from and can be re-computed
 from that line alone. The line describes the inputs; it is not evidence that the command ran.
+
+[V4 final, revision 19] On the exception path the CLI also prints a `report:` line (`report_line`): the play's rule
+for a no-finding report, next to the result. Revision 18's NW-2 had the whole play and still closed with a claim about
+the change as a whole. The line repeats the rule; nothing here checks the report.
 """
 
 from __future__ import annotations
@@ -265,6 +269,18 @@ def play_block(rel: str, text: str, sha256: str, lines: int) -> str:
     body = text if text.endswith("\n") else text + "\n"
     return (f"play: {rel} sha256={sha256} lines={lines}\n{PLAY_BEGIN.format(rel=rel)}\n{body}"
             f"{PLAY_END.format(rel=rel)}")
+
+
+def report_line(domains: Iterable[str]) -> str:
+    """[V4 final, revision 19] One line, as the CLI prints it after `report: ` on the exception path: how the
+    exception reports when it has no finding (plays/security-change-detection.md's "What the exception runs and
+    reports"). It repeats that rule next to the result; it does not check or enforce the report."""
+    names = ", ".join(sorted(domains))
+    return (f'with no finding, the whole report is one line: "Signal-pair exception, {names} only: reviewed <files> '
+            f'against its play; no {names} finding[; not covered: <unread files>][; coverage gaps: <tools>]. Other '
+            f'domains were not reviewed." Say nothing about the change as a whole or about other domains (no "no '
+            f'issues", "secure" or "safe to commit" for the change): they were not reviewed. A finding is validated, '
+            f'gated and reported like any finding.')
 
 
 def manifest_line(manifest) -> str:
