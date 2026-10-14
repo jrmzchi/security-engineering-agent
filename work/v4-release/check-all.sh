@@ -4,7 +4,7 @@
 # still run the PowerShell 5.1 / 7 consistency checks themselves.
 #
 # No machine path lives here. Set the environment first (an untracked env file is the usual way):
-#   PY                      the Python interpreter (an embedded one needs -B; this script passes it)
+#   PY                      an isolated Python interpreter (the embedded one; checked, exit 2 otherwise)
 #   RELVAL_TEST_PLANNING    a checkout of the planning repo
 #   RELVAL_TEST_PRODUCT     the product checkout (default: this repository)
 #   GIT_CONFIG_*            a process-local safe.directory, when git needs one
@@ -20,6 +20,9 @@ set -uo pipefail
 
 [ -n "${PY:-}" ] || { echo "check-all: set PY to the Python interpreter" >&2; exit 2; }
 [ -n "${RELVAL_TEST_PLANNING:-}" ] || { echo "check-all: set RELVAL_TEST_PLANNING to a planning repo checkout" >&2; exit 2; }
+# Most relval classes skip on a non-isolated interpreter, and a skip must not read as a pass.
+"$PY" -c 'import sys; sys.exit(0 if sys.flags.isolated and sys.flags.ignore_environment else 1)' \
+    || { echo "check-all: PY must be an isolated interpreter (the embedded one)" >&2; exit 2; }
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
 export RELVAL_TEST_PRODUCT="${RELVAL_TEST_PRODUCT:-$ROOT}"

@@ -6,7 +6,8 @@ Each output line keeps, in order, only the tool blocks of one transcript line:
 - the line's `type` and the sha256 prefix of its assistant `message.id` (calls of one message share it);
 - for a `tool_use`: a sequential id and the tool name (input dropped);
 - for a `tool_result`: the sequential id of its call and `is_error` (content dropped).
-The session id is replaced by "shape". Raw transcripts hold private paths and must never be committed; the shapes
+The session id is replaced by "shape". Result content is dropped, so realuse5's denied-call filter keeps every call of
+a shape (ordering relations between the calls it keeps are unchanged). Raw transcripts hold private paths and must never be committed; the shapes
 are what the validator's ordering assumptions are tested against (Claude Code may record the calls of one assistant
 message interleaved with their results: use A, result A, use B).
 """
