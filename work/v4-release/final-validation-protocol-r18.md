@@ -21,6 +21,12 @@ the content the security review actually received, not the shape of the shell co
 
 A Blocker or Major left after that stops the candidate: no new pins and no model run.
 
+**Second fix round (user decision, 2026-10-14).** The fix-only re-review left one Major: the timing rule of §1.1
+counted a call issued in parallel as "after" when the transcript recorded it after the other call's result
+(`v4-final-r18-stop.md`). When this was decided, no pin had been generated and no model had run. The user authorised
+one further fix round for that Major and the two findings recorded with it (a Nit in §6 and a docstring), followed
+by one fix-only re-review. A Blocker or Major left after that stops the candidate, and no further round follows.
+
 Everything not changed below is **unchanged from revision 17** (`final-validation-protocol-r17.md`) and revision 16:
 - the closed execution tree, the pins and their generation;
 - the hooks rule;
@@ -75,9 +81,13 @@ Which file or command produced the text is not checked. G3 (a) is unchanged: the
 delivers the play.
 
 **Timing.** "After an output" means that the delivering call was **issued after that output came back**: its
-position in the transcript comes after the position of the earlier call's result (`nonewf.issued_after`). A call
-issued in the same turn, in parallel, before the output existed, is never "after" it. [Revision 18 review, open
-point 1: comparing only the order in which calls were issued would have counted such a parallel call.]
+position in the transcript comes after the position of the earlier call's result, **and** it comes from another
+assistant message than the earlier call (`message.id`; `nonewf.issued_after`). A call issued in the same turn, in
+parallel, before the output existed, is never "after" it. Without both positions and both message ids, a call is
+not "after". [Revision 18 review, open point 1: comparing only the order in which calls were issued would have
+counted such a parallel call. Fix-only re-review, Major: Claude Code may record one message's calls interleaved
+with their results (use A, result A, use B, same `message.id`), so position alone also counted it; 9 of the 17
+retained runner transcripts have that order.]
 - R3 counts only after the confirmed manifest output.
 - G3 (b) counts only after the first good gate output.
 - R7 (the procedure and the gate play) and G8 count anywhere before the final answer. Every tool output comes before
@@ -211,7 +221,8 @@ problem at once. These rules apply:
 4. The canary stop is the one exception to rule 3. The launcher's canary rule is unchanged: if RV-30 or RV-31 is not
    PASS, it prints `STOP: canary ...` and run-all does not start, so the 52 cases are not run. That stop is a missed
    step, not a sign that the harness is untrustworthy, so the repeats and the product gates still run, as
-   diagnostics.
+   diagnostics. A later command on that stopped main base prints `STOP: this validation already stopped`; that line
+   repeats the canary stop and is not a new rule-3 stop. [Second fix round, the re-review's Nit]
 5. The deterministic product gates do not depend on any model run. They run in full in every case, also after a
    rule-3 stop. After the first miss, their results are diagnostics too.
 6. **A machine-written `MET` is not a pass after the first miss.** Each base's `launcher-summary.json` reports only

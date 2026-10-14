@@ -133,9 +133,10 @@ def norm(p):
 
 
 def events(path, sid):
-    """Ordered tool calls with their results: [{id, name, input, result, isError, usePos, resultPos}]. [Revision 18]
-    `usePos` and `resultPos` are the transcript positions of the call and of its result, so "after an output" can
-    mean "issued after that output came back" (`issued_after`), also for calls issued in parallel."""
+    """Ordered tool calls with their results: [{id, name, input, result, isError, usePos, resultPos, msgId}].
+    [Revision 18] `usePos` and `resultPos` are the transcript positions of the call and of its result, and `msgId` is
+    the id of the assistant message that issued the call, so "after an output" can mean "issued after that output
+    came back" (`issued_after`), also for calls issued in parallel."""
     calls, order, pos = {}, [], 0
     with open(path, encoding="utf-8") as fh:
         for line in fh:
@@ -154,7 +155,8 @@ def events(path, sid):
                 if b.get("type") == "tool_use":
                     calls[b.get("id")] = {"id": b.get("id"), "name": b.get("name"),
                                           "input": b.get("input") if isinstance(b.get("input"), dict) else {},
-                                          "result": None, "isError": None, "usePos": pos, "resultPos": None}
+                                          "result": None, "isError": None, "usePos": pos, "resultPos": None,
+                                          "msgId": m.get("id")}
                     order.append(b.get("id"))
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls:
                     c = b.get("content")
@@ -167,12 +169,16 @@ def events(path, sid):
 
 
 def issued_after(evs, j, i):
-    """[Revision 18] True if call j was issued after call i's output came back. Without both positions it is False:
-    a call issued in the same turn as i, before i's output existed, is never "after" it."""
+    """[Revision 18, second fix round] True if call j was issued after call i's output came back: j is recorded after
+    i's result and comes from another assistant message than i. A call issued in the same turn as i, before i's
+    output existed, is never "after" it, also when the transcript records it after i's result (Claude Code may write
+    one message's calls interleaved with their results: use A, result A, use B). Without both positions and both
+    message ids it is False."""
     if i is None:
         return False
     a, b = evs[i].get("resultPos"), evs[j].get("usePos")
-    return isinstance(a, int) and isinstance(b, int) and b > a
+    mi, mj = evs[i].get("msgId"), evs[j].get("msgId")
+    return isinstance(a, int) and isinstance(b, int) and b > a and mi is not None and mj is not None and mi != mj
 
 
 def bash_cmds(evs):
@@ -277,8 +283,10 @@ def input_files(lines):
 
 def gate_calls(evs, exp):
     """[Revision 18, content evidence] Indices of the Bash outputs that are the NONE gate's expected result for the
-    case's file: `NONE_GATE`, then the expected action line, and an `input:` line naming exactly that one file
-    (a STOP_NONE output must also have exited 0). The command is not read."""
+    case's file: `NONE_GATE`, then the expected action line, and an `input:` line naming one file that is the case's
+    file or a path ending with `/` and its name (a STOP_NONE output must also have exited 0). The command is not
+    read; runner_evidence.described_argv then checks that the named file resolves to the case's file under its pinned
+    target."""
     want = "TARGETED_EXCEPTION web-security" if exp["gate"] == "TARGETED_EXCEPTION" else "STOP_NONE"
     out = []
     for i, e in bash_cmds(evs):

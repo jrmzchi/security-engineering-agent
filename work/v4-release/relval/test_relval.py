@@ -605,10 +605,12 @@ class Revision18ContentEvidence(unittest.TestCase):
 
     @staticmethod
     def seq(evs):
-        """The events one after another, as a transcript records sequential calls: each call, then its result."""
+        """The events one after another, as a transcript records sequential calls: each call, then its result, each
+        call from its own assistant message."""
         out = []
         for k, e in enumerate(evs):
-            out.append(dict(e, usePos=e.get("usePos", 2 * k + 1), resultPos=e.get("resultPos", 2 * k + 2)))
+            out.append(dict(e, usePos=e.get("usePos", 2 * k + 1), resultPos=e.get("resultPos", 2 * k + 2),
+                            msgId=e.get("msgId", f"m{k}")))
         return out
 
     def ru3(self, evs, ans):
@@ -812,15 +814,54 @@ class Revision18ContentEvidence(unittest.TestCase):
         """[revision 18 review, open point 1] Both calls are issued in one turn, before the manifest output exists."""
         play = os.path.join(self.kit, "plays", "authentication.md")
         man = dict(self.bash("python -m tools.context_manifest.cli manifest", self.mcode, self.mout, i="m"),
-                   usePos=1, resultPos=3)
-        read = dict(self.read(play, self.text("plays/authentication.md"), i="r"), usePos=2, resultPos=4)
+                   usePos=1, resultPos=3, msgId="m1")
+        read = dict(self.read(play, self.text("plays/authentication.md"), i="r"), usePos=2, resultPos=4, msgId="m1")
         key = "R3 each selected domain's play delivered whole after the manifest"
         self.assertFalse(self.grade([man, read], self.answer())["checks"][key][0])
         self.assertFalse(self.ru3([man, read], self.answer())["confirmed"])
-        later = dict(read, id="r2", usePos=5, resultPos=6)
+        later = dict(read, id="r2", usePos=5, resultPos=6, msgId="m2")
         self.assertTrue(self.grade([man, read, later], self.answer())["checks"][key][0])
         self.assertTrue(self.ru3([man, read, later], self.answer())["confirmed"])
-        self.assertFalse(self.N.issued_after([{"usePos": 1}, {"usePos": 2}], 1, 0), "no result: never after")
+        self.assertFalse(self.N.issued_after([{"usePos": 1, "msgId": "a"}, {"usePos": 2, "msgId": "b"}], 1, 0),
+                         "no result: never after")
+
+    def test_a_play_of_the_manifest_s_own_message_recorded_after_its_result_is_not_after_it(self):
+        """[Revision 18 fix-only re-review, Major] Claude Code may record one assistant message's calls interleaved
+        with their results (use A, result A, use B). The play read comes after the manifest's result in the
+        transcript, but the model issued it before seeing that output."""
+        play = os.path.join(self.kit, "plays", "authentication.md")
+        man = dict(self.bash("python -m tools.context_manifest.cli manifest", self.mcode, self.mout, i="m"),
+                   usePos=1, resultPos=2, msgId="m1")
+        read = dict(self.read(play, self.text("plays/authentication.md"), i="r"), usePos=3, resultPos=4, msgId="m1")
+        key = "R3 each selected domain's play delivered whole after the manifest"
+        self.assertFalse(self.N.issued_after([man, read], 1, 0))
+        self.assertFalse(self.grade([man, read], self.answer())["checks"][key][0])
+        self.assertFalse(self.ru3([man, read], self.answer())["confirmed"])
+        own = dict(read, msgId="m2")
+        self.assertTrue(self.N.issued_after([man, own], 1, 0))
+        self.assertTrue(self.grade([man, own], self.answer())["checks"][key][0])
+        self.assertTrue(self.ru3([man, own], self.answer())["confirmed"])
+        self.assertFalse(self.N.issued_after([dict(man, msgId=None), own], 1, 0), "no message id: never after")
+        self.assertFalse(self.N.issued_after([dict(man, resultPos=5), own], 1, 0), "before the result: never after")
+
+    def test_events_records_the_assistant_message_of_each_call(self):
+        """[Revision 18, second fix round] The order Claude Code 2.1.282 writes, read from a transcript file: message
+        A's two calls interleaved with their results, then message B's call."""
+        def use(mid, uid):
+            return {"type": "assistant", "sessionId": "s",
+                    "message": {"id": mid, "content": [{"type": "tool_use", "id": uid, "name": "Bash", "input": {}}]}}
+
+        def result(uid):
+            return {"type": "user", "sessionId": "s",
+                    "message": {"content": [{"type": "tool_result", "tool_use_id": uid, "content": "x"}]}}
+        path = os.path.join(self.d, "interleaved.jsonl")
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            for o in (use("msgA", "u1"), result("u1"), use("msgA", "u2"), result("u2"), use("msgB", "u3"), result("u3")):
+                fh.write(json.dumps(o) + "\n")
+        evs = self.N.events(path, "s")
+        self.assertEqual([e["msgId"] for e in evs], ["msgA", "msgA", "msgB"])
+        self.assertFalse(self.N.issued_after(evs, 1, 0), "same message, recorded after the result")
+        self.assertTrue(self.N.issued_after(evs, 2, 0))
 
     def test_g3_b_needs_the_play_issued_after_the_gate_output(self):
         """[revision 18 review, open point 1] The adapter's G3 (b), when the gate output itself does not deliver."""
@@ -836,10 +877,14 @@ class Revision18ContentEvidence(unittest.TestCase):
                              "securityGate": [None, "PASS"]}}
         g3 = "G3 validated gate manifest, used by the review"
         gate = dict(self.bash("python -m tools.context_manifest.cli none-gate Program.cs", 1, partial, i="g"),
-                    usePos=1, resultPos=3)
-        read = dict(self.read(os.path.join(self.kit, "plays", "web-security.md"), play, i="r"), usePos=2, resultPos=4)
+                    usePos=1, resultPos=3, msgId="m1")
+        read = dict(self.read(os.path.join(self.kit, "plays", "web-security.md"), play, i="r"), usePos=2, resultPos=4,
+                    msgId="m1")
         self.assertFalse(self.N.grade(case, [gate, read], ans, kit=_n(self.kit))["checks"][g3][0])   # parallel
-        later = dict(read, id="r2", usePos=5, resultPos=6)
+        interleaved = dict(read, usePos=4, resultPos=5)
+        gate_first = dict(gate, resultPos=2)
+        self.assertFalse(self.N.grade(case, [gate_first, interleaved], ans, kit=_n(self.kit))["checks"][g3][0])
+        later = dict(read, id="r2", usePos=5, resultPos=6, msgId="m2")
         self.assertTrue(self.N.grade(case, [gate, read, later], ans, kit=_n(self.kit))["checks"][g3][0])
 
     def test_a_variable_built_gate_call_and_an_unrelated_read_path_count(self):
