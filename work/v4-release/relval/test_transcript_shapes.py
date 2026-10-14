@@ -7,9 +7,9 @@ mutation check could not catch revision 18's Major. Add the shape of every new r
 
 The parser under test is the adapters' `events` (`nonewf.events` as wrapped by realuse5, which drops denied calls;
 shapes carry no result content, so nothing is dropped there) and `nonewf.issued_after`. Checked on every shape:
-- I1: a call is never "issued after" the output of a call from the same assistant message. The shapes that break it
-  under revision 18's rule are pinned in R18_VIOLATIONS (see `work/v4-release/v4-final-r18-stop.md`); when the fix
-  lands the set becomes empty and this test fails until R18_VIOLATIONS is emptied. Any other error is reported as one.
+- I1: a call is never "issued after" the output of a call from the same assistant message. R18_VIOLATIONS pins the
+  shapes that break it; it is empty since the second fix round (`fefa70e`, see `work/v4-release/v4-final-r18-stop.md`),
+  so any shape that breaks I1 fails this test.
 - I2: tool_use ids are unique in the shape, and `events` returns one distinct entry per tool_use.
 - I3: every tool_result follows a tool_use with its id in the shape, and `events` records each result after its call.
 Needs the embedded interpreter and RELVAL_TEST_PLANNING / RELVAL_TEST_PRODUCT, like test_relval.py.
@@ -25,12 +25,11 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 SHAPES = sorted(glob.glob(os.path.join(HERE, "testdata", "shapes", "*.jsonl")))
 SESSION = "shape"
 
-# Revision 18's Major: shapes where issued_after counts a same-message call as "after". Empty once it is fixed.
-R18_VIOLATIONS = {
-    "rel10-canary.jsonl", "rel10-nonewf-NW-1.1.jsonl", "rel11-nonewf-NW-1.1.jsonl", "rel11-realuse-RU-1.1.jsonl",
-    "rel11-realuse2-RU-1.1.jsonl", "rel11-realuse2-RU-3.1.jsonl", "rv17-nonewf16-NW-1.1.jsonl",
-    "rv17-nonewf16-NW-2.1.jsonl", "rv17-realuse16-RU-3.1.jsonl",
-}
+# Revision 18's Major: shapes where issued_after counts a same-message call as "after". Empty since fefa70e, which
+# also compares message ids; before it these 9 broke I1: rel10-canary, rel10-nonewf-NW-1.1, rel11-nonewf-NW-1.1,
+# rel11-realuse-RU-1.1, rel11-realuse2-RU-1.1, rel11-realuse2-RU-3.1, rv17-nonewf16-NW-1.1, rv17-nonewf16-NW-2.1,
+# rv17-realuse16-RU-3.1.
+R18_VIOLATIONS = set()
 
 
 def _blocks(path):

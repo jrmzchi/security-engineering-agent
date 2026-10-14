@@ -67,11 +67,11 @@ if [ "${1:-}" = "--update-baseline" ]; then
 elif [ ! -f "$BASELINE" ]; then
     echo "consistency: no baseline at $BASELINE"
     fail=1
-elif diff -q "$BASELINE" <(printf '%s\n' "$hits") > /dev/null; then
+elif diff -q <(tr -d '\r' < "$BASELINE") <(printf '%s\n' "$hits") > /dev/null; then
     echo "consistency: hits equal the baseline"
 else
     echo "consistency: hits differ from the baseline (- baseline, + now):"
-    diff -u "$BASELINE" <(printf '%s\n' "$hits") | tail -n +3
+    diff -u <(tr -d '\r' < "$BASELINE") <(printf '%s\n' "$hits") | tail -n +3
     fail=1
 fi
 
