@@ -69,3 +69,29 @@ The reviewer estimates about ten lines.
 - `pending-review.md` asks the user for the next decision.
 - The backlog item 7 resolution (feedback_store intermittent test) is recorded in `v4-final-backlog-audit.md` and is
   independent of this stop.
+
+## Update (2026-10-14): second fix round, cycle passed
+
+The stop above is kept as recorded. Afterwards the user authorised one further fix round for the Major and the two
+findings recorded with it, followed by one fix-only re-review; a Blocker or Major left after that stops the candidate
+and no further round follows (protocol r18, "Second fix round"). At that point no pin had been generated and no model
+had run.
+
+| Step | Commit | Result |
+|---|---|---|
+| Second fix round | `fefa70e` | `issued_after` also requires both assistant `message.id`s, present and different (fail-closed); interleaved-order fixtures; the §6 rule 4 Nit; the `gate_calls` docstring |
+| Fix-only re-review | — | ADOPT, no Blocker or Major. 1 Nit left, not fixed (below) |
+
+Tests at `fefa70e`: context_manifest 423 OK; feedback_store 403 OK (6 skipped); relval 73 OK (1 skipped); consistency
+check 23 hits, unchanged; mutation check (scratch) 8 of 8 killed, baseline surviving.
+
+Left, disclosed:
+- Nit: the `gate_calls` docstring says `described_argv` checks the accepted path; only the launcher's `verify_case`
+  checks the first good output's file under the pinned target.
+- Extra finding: `nonewf.events` does not filter `isSidechain` entries. No effect on this cohort: the runners have no
+  Task tool.
+- The re-review scanned local transcripts and found every tool_use with a `message.id`, and no case where a call of
+  another message was recorded before the earlier call's result.
+
+So the cycle passed. Per §5 the pins are regenerated mechanically and the cohort runs; its outcome is recorded in its
+own file.
