@@ -184,23 +184,28 @@ Temp file not deleted after use (leaves sensitive data on disk)
 ## File and directory permissions (CWE-276 / CWE-732)
 
 **`[V4 final]`** Who else can read or write a stored file depends on the
-mode it was created with, the process umask and every parent directory.
-Judge it on the code and configuration the review scope contains
-(`plays/finding-validation.md`'s rule for code outside the scope):
+mode it was created with, the process umask and every parent directory. The question is whether the
+evidence in the review scope determines the resulting permissions. A fact
+the outcome needs that the scope cannot establish makes it
+NEEDS_VERIFICATION (`plays/finding-validation.md`, "`NEEDS_VERIFICATION`
+is the answer when a required fact ... cannot be established"):
 
 ```text
-A file or directory created without an explicit mode (open(...),
-    os.makedirs(...), File.Create(...)) gets the platform default narrowed
-    by the process umask; the umask, the parent directories and who else
-    has an account on the host are deployment facts
-    -> those facts not in the scope: NEEDS_VERIFICATION, naming them
-       (e.g. "whether other local users can read the uploads depends on
-       the service's umask and UPLOAD_ROOT's permissions, which are not
-       shown"). Not CONFIRMED on an assumed umask, and not REJECTED
-       because a usual umask is restrictive either
-    -> the scope shows the permissions that result (an os.chmod, an
-       os.umask, a systemd UMask=, a Dockerfile, the parent directory's
-       own creation): judge on that evidence
+The scope does not determine the resulting permissions:
+    no mode given (open(...), os.makedirs(...), File.Create(...)), or a
+    mode given that the umask still narrows (os.open(p, flags, 0o666),
+    os.makedirs(d, mode=0o777), Path.mkdir(mode=...)), and no umask,
+    chmod or explicitly restricted parent directory shown
+    -> NEEDS_VERIFICATION, naming the missing facts (e.g. "whether other
+       local users can read the uploads depends on the service's umask
+       and UPLOAD_ROOT's permissions, which are not shown"). Not CONFIRMED
+       on an assumed umask, and not REJECTED because a usual umask is
+       restrictive either
+The scope determines them: an os.chmod to a fixed mode, an os.umask
+    call, a systemd UMask=, a Dockerfile or service definition that sets
+    the umask, a parent directory created or set with an explicit
+    restrictive mode
+    -> judge on that evidence
 ```
 
 ## File deletion

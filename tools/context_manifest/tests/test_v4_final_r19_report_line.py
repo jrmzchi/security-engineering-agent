@@ -74,6 +74,10 @@ class GateReportLine(unittest.TestCase):
         self.assertIn("Other domains were not reviewed", line)
         for verdict in ('"no issues"', '"secure"', '"safe to commit"'):
             self.assertIn(verdict, line)
+        # [r19 fix round, open point 1] The no-claim rule must not read as silencing another domain's candidate.
+        self.assertIn("with no finding of any domain", line)
+        self.assertIn("a concrete candidate of another domain seen in the code is still judged", line)
+        self.assertIn("a finding of any domain is validated, gated and reported", line)
         self.assertEqual(none_gate.report_line(["web-security", "authentication"]),
                          none_gate.report_line(["authentication", "web-security"]))
 

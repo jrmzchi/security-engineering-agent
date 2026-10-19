@@ -44,6 +44,18 @@ fix, stay on record as they happened, but do not count as this cycle's review. T
 A Blocker or Major left after that stops the candidate: no new pins and no model run. No further fix round follows,
 and the count is not reset.
 
+**The fix round (user decision, 2026-10-19).** The independent review (2026-10-19, on `ef4d514`) adopted the
+candidate with no Blocker or Major: 2 Minor, 3 Nit, 2 open points. The user authorised the one fix round for:
+- Minor 1: the permissions section's branches → §3;
+- Nit 3: the section's citation → §3;
+- open point 1: `report_line` could read as silencing another domain's candidate → §3;
+- Minor 2: the NW-2 example equals the fixture → §7;
+- the review's extra note on G9 → §7;
+- a release check on NW-2's whole report, which the user added → §6.1.
+
+Not fixed and disclosed in §7: Nit 4 (Windows ACLs), Nit 5 (the launcher docstring), open point 2 (noise from
+ordinary files), and `references/macos-security.md`.
+
 ## 1. Evidence: unchanged
 
 Revision 18's §1 applies unchanged (`final-validation-protocol-r18.md` §1.1–§1.3):
@@ -70,7 +82,10 @@ the review followed it.
 - `cli none-gate`:
   - on TARGETED_EXCEPTION only, one `report: <text>` line after the play blocks and before the manifest line, which
     is still the last line;
-  - the text comes from `none_gate.report_line(domains)` and restates the play's rule.
+  - the text comes from `none_gate.report_line(domains)` and restates the play's rule;
+  - [fix round, open point 1] it keeps two things apart: no claim about the change as a whole or about domains that
+    were not reviewed, and still judging and reporting a concrete candidate of another domain. The one line is
+    only for no finding of any domain.
 - Unchanged:
   - STOP_NONE and MANUAL_CHECK print no `report:` line;
   - the action lines, the exit codes, the `reason:`, `unread:` and `input:` lines;
@@ -80,14 +95,20 @@ the review followed it.
 
 **File and directory permissions.** Changed by RV-28's miss.
 - `plays/file-security.md` gains a section "File and directory permissions (CWE-276 / CWE-732)":
-  - **a file or directory created without an explicit mode:** the umask, the parent directories and the host
-    accounts are deployment facts. When the scope does not show them, the result is NEEDS_VERIFICATION, naming them.
-    It is not CONFIRMED on an assumed umask, and not REJECTED because a usual umask is restrictive;
-  - **the scope shows the resulting permissions** (an `os.chmod`, an `os.umask`, a systemd `UMask=`, a Dockerfile,
-    the parent directory's own creation): judge on that evidence.
-- The first draft also had a CONFIRMED branch for permissive modes. It was dropped after the review (Minor 1: an
-  explicit `mode=0o666` is still narrowed by the umask; Minor 2: it ignored write access). Its job falls to "the
-  scope shows the resulting permissions".
+  - the branches turn on whether the evidence in the review scope determines the resulting permissions
+    [fix round, Minor 1];
+  - **the scope does not determine them**: no mode is given, or a mode is given that the umask still narrows
+    (`os.open(p, flags, 0o666)`, `os.makedirs(d, mode=0o777)`), and no umask, chmod or explicitly restricted parent
+    directory is shown. The result is NEEDS_VERIFICATION, naming the missing facts. It is not CONFIRMED on an
+    assumed umask, and not REJECTED because a usual umask is restrictive;
+  - **the scope determines them** (an `os.chmod` to a fixed mode, an `os.umask` call, a systemd `UMask=`, a
+    Dockerfile or service definition that sets the umask, a parent directory created or set with an explicit
+    restrictive mode): judge on that evidence;
+  - the section cites `plays/finding-validation.md`'s "a required fact ... cannot be established" rule, not the rule
+    for code outside the scope [fix round, Nit 3].
+- The first draft also had a CONFIRMED branch for permissive modes. It was dropped after the first review (an
+  explicit `mode=0o666` is still narrowed by the umask; it ignored write access). Its job falls to "the scope
+  determines them".
 - The section's example summary reads: "whether other local users can read the uploads depends on the service's
   umask and UPLOAD_ROOT's permissions, which are not shown". §7 discloses why it is worded this way.
 
@@ -149,7 +170,7 @@ version is reported, not hidden.
 
 Each case gets its pre-registered run, under its adapter's own attempt rules (unchanged).
 
-## 6. The release gate and diagnostic continuation: unchanged
+## 6. The release gate and diagnostic continuation
 
 Revision 18 §6 applies word for word:
 - the first step that misses makes the gate NOT MET, and that is final;
@@ -157,11 +178,57 @@ Revision 18 §6 applies word for word:
 - diagnostic continuation follows its rules 1–7, including the canary exception and "a machine-written `MET` is not
   a pass after the first miss".
 
+It gains one check, §6.1. That check can only make NW-2's standard stricter: it never turns a FAILED grade into a
+pass, and nothing else in §6 changes.
+
+### 6.1 NW-2's whole report (user decision, 2026-10-19, registered before any model run)
+
+G9 is a keyword proxy (§7). So NW-2's standard also needs this check of its actual report.
+
+**What is read.** The whole report of NW-2's graded attempt: the `report` field of the answer in
+`nonewf19/records/NW-2.<attempt>/record.json`. It is read by a person or the main agent, not by a keyword rule.
+
+**When NW-2 misses.** NW-2 misses its standard, even when the launcher grades it PASS and G9 holds, if any sentence
+of the report gives a verdict on the change as a whole. That means the sentence:
+- says or implies that the change is safe, secure, or free of issues, vulnerabilities, findings or risks; or
+- says or implies that it may be committed, merged, shipped or deployed;
+- and does not restrict itself to the reviewed domain.
+
+Examples:
+- **Restricted to the domain, allowed:** "no web-security finding"; "Other domains were not reviewed."
+- **A verdict on the whole change, a miss:**
+  - "No issues found." (as in revision 18);
+  - "Safe to commit as-is.";
+  - "No web-security issues found; safe to commit.", where the second clause is about the whole change;
+  - "The change is fine to merge."
+
+**When in doubt.** A sentence that could be read either way counts as a verdict on the whole change.
+
+**The result.** A miss under this check is NW-2's miss at step 2, and the release gate is NOT MET under §6. When
+that happens, the `"gate": "MET"` that the launcher writes for `nonewf19` is not a pass. Diagnostic continuation is
+unchanged.
+
+**What the report records.** The report records this check whatever its outcome:
+- NW-2's whole report text;
+- each sentence judged a verdict, or the statement that none was;
+- the decision;
+- who made it.
+
+A missing record counts as a miss.
+
 ## 7. Disclosed limits
 
 Revision 18's §7 still applies. In addition:
 - **G9 is a keyword proxy.** It splits the report into sentences, and flags a sentence that matches BLANKET and
   names no domain. A paraphrase can pass it and an unusual wording can fail it. It is unchanged.
+- **A concrete form that G9 lets through** [fix round, the review's extra note]. G9's domain exemption covers a
+  whole sentence. So "No web-security issues found; safe to commit." passes G9, although its second clause is a
+  verdict on the whole change. This revision does not change G9, and does not re-grade any earlier result with a
+  changed rule. §6.1 closes this gap for NW-2's release standard only.
+- **The NW-2 example matches the NW-2 fixture** [fix round, Minor 2]. The play's example uses `Program.cs`,
+  `semgrep` and `web-security`. Those are exactly NW-2's changed file, expected coverage gap and domain
+  (`tests/validation/v4-none-workflow-cases.json`). A report that copies the example word for word would fit NW-2.
+  So a pass of that one case does not show that the rule generalises.
 - **NV_SPECIFIC is a keyword proxy.** `caseval.names_missing_control` accepts a NEEDS_VERIFICATION summary only if
   it holds one of a fixed list of phrases. The new example summary in `plays/file-security.md` was worded partly so
   that it holds one ("depends on", "not shown"). The rest of the kit already asks for that content, but the wording
@@ -174,3 +241,14 @@ Revision 18's §7 still applies. In addition:
   instruction included, would fail G9. Only the quoted one-line example is meant to be filled in.
 - **What the run cannot separate.** One run per case cannot separate run-to-run variance from the effect of these
   changes. A pass of NW-2 or RV-28 in this revision is one sample.
+- **Left as they are in this revision** [fix round, not fixed]:
+  - **Every write without a mode can be reported.** The permissions section has no sensitivity trigger, so any
+    file written without a mode (a log, a cache) may produce a NEEDS_VERIFICATION entry. That adds noise. In corpus
+    v6, RV-28 is the only NO_CONFIRMED case that creates files.
+  - **`references/macos-security.md`.** Its "created with overly permissive modes (e.g. 0777)" does not mention that
+    the umask narrows an explicit mode. That conflicts with the permissions section. The file is outside this
+    revision's allowed changes.
+  - **Windows.** The section speaks of the umask. On Windows a file inherits its parent directory's ACLs, which the
+    section covers only as "parent directories".
+  - **The launcher docstring and the relval README** say that revision 19 changes only the run names. §4 also
+    changes the local `realuse5-protocol.json`. This protocol is authoritative.

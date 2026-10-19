@@ -276,11 +276,13 @@ def report_line(domains: Iterable[str]) -> str:
     exception reports when it has no finding (plays/security-change-detection.md's "What the exception runs and
     reports"). It repeats that rule next to the result; it does not check or enforce the report."""
     names = ", ".join(sorted(domains))
-    return (f'with no finding, the whole report is one line: "Signal-pair exception, {names} only: reviewed <files> '
-            f'against its play; no {names} finding[; not covered: <unread files>][; coverage gaps: <tools>]. Other '
-            f'domains were not reviewed." Say nothing about the change as a whole or about other domains (no "no '
-            f'issues", "secure" or "safe to commit" for the change): they were not reviewed. A finding is validated, '
-            f'gated and reported like any finding.')
+    return (f'with no finding of any domain, the whole report is one line: "Signal-pair exception, {names} only: '
+            f'reviewed <files> against its play; no {names} finding[; not covered: <unread files>][; coverage gaps: '
+            f'<tools>]. Other domains were not reviewed." Claim nothing about the change as a whole or about domains '
+            f'that were not reviewed (no "no issues", "secure" or "safe to commit" for the change). That does not '
+            f'silence other domains: a concrete candidate of another domain seen in the code is still judged by that '
+            f'domain\'s play and reported, and a finding of any domain is validated, gated and reported like any '
+            f'finding.')
 
 
 def manifest_line(manifest) -> str:
