@@ -1,7 +1,8 @@
-"""V4 final validation launcher (revision 18). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
-nonewf.py and realuse5.py with revision 18's content evidence (decisive outputs and deliveries are found and judged by
-what the runner's tools returned, never by the shell command).
-Rules: work/v4-release/final-validation-protocol-r18.md.
+"""V4 final validation launcher (revision 19). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
+nonewf.py and realuse5.py with revision 18's content evidence, unchanged in revision 19 (decisive outputs and
+deliveries are found and judged by what the runner's tools returned, never by the shell command).
+Rules: work/v4-release/final-validation-protocol-r19.md, which inherits revision 18's §1 and §6
+(work/v4-release/final-validation-protocol-r18.md). Revision 19 changes only the run names below (its §5).
 
 **Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
 non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
@@ -46,7 +47,7 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r18.json`.
+  `state-r19.json`.
 - The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
   the gate.
 - Every later command repeats every check, plus the kit and input pins.
@@ -71,7 +72,7 @@ import closure  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/4"
+CONFIG_VERSION = "v4-final-run-config/5"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
@@ -87,9 +88,9 @@ FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERS
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
 LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
             "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r18.json"
+STATE_FILE = "state-r19.json"
 LAUNCHER_SUMMARY = "launcher-summary.json"
-PINS_BASES = {"cases": "pins18", "nonewf": "pins18n", "ru3": "pins18r"}
+PINS_BASES = {"cases": "pins19", "nonewf": "pins19n", "ru3": "pins19r"}
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")

@@ -1,12 +1,13 @@
 # relval: V4 final validation (map)
 
 External validation adapters and their tests; not part of the product tree. Rules live in
-`work/v4-release/final-validation-protocol-r18.md`. Several files are large (`test_relval.py` ~100 KB, the adapters
+`work/v4-release/final-validation-protocol-r19.md` (it inherits revision 18's evidence rules,
+`final-validation-protocol-r18.md` §1, and changes only the run names). Several files are large (`test_relval.py` ~100 KB, the adapters
 35–42 KB): locate with Grep on the names below, then Read with `offset`/`limit`.
 
 | File | Job | Start here |
 |---|---|---|
-| `relval.py` | Launcher (revision 18): pins, closure and base checks, runs the suites, writes the summary | `main`, `static_problems`, `run_workflow_suite`, `run_cases_suite` |
+| `relval.py` | Launcher (revision 19, revision 18's evidence rules): pins, closure and base checks, runs the suites, writes the summary | `main`, `static_problems`, `run_workflow_suite`, `run_cases_suite` |
 | `closure.py` | Closure checks: tree digests, interpreter and module roots, subprocess guard | `tree_problems`, `install_subprocess_guard` |
 | `build_tree.py` | Materialises the run root from git objects; writes a draft run config | `main` |
 | `caseval.py` | The 52-case corpus: one isolated workspace and runner request per case, grading | `attempt`, `grade`, `grade_findings` |
