@@ -114,12 +114,20 @@ the review followed it.
 
 ## 4. RU-3 (local protocol `v4-real-use/10`)
 
-The protocol stays local only, because it names a private project. Compared with `v4-real-use/9`, exactly two
+The protocol stays local only, because it names a private project. Compared with `v4-real-use/9`, exactly three
 fields change:
 - `version`: `v4-real-use/10`;
-- `kitSha256`: the candidate kit's.
+- `kitSha256`: the candidate kit's;
+- `kitCommit`: `b581158e3bb6968894d9d443f6801860052fab21`, the candidate commit after the fix round.
 
-R1–R7, the case, the reviewer and its pinned prompt (`realuse5-r5-review-prompt.md`) are unchanged.
+R1–R7, the case, the reviewer and its pinned prompt (`realuse5-r5-review-prompt.md`) are unchanged, and so is `note`.
+
+**Erratum (user decision, 2026-10-19, before any pin or model run).** This section first said that exactly two
+fields change, `version` and `kitSha256`. RU-3 cannot run that way. `realuse5.py` exports the kit from `kitCommit`
+and stops unless the export's hash equals `kitSha256`, and `kitCommit` still named revision 18's candidate
+(`fefa70e`). The erratum adds `kitCommit` and nothing else. `kitSha256` does not determine `kitCommit`, so the
+kit is exported from that commit and its hash is checked against `kitSha256` before pinning. The completed review
+cycle is not reset, and no RU-3 standard changes.
 
 ## 5. The cohort
 
