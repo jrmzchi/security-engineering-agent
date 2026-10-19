@@ -105,9 +105,9 @@
   },
   "version": "3.13.15 (tags/v3.13.15:4061bc4, Aug  5 2026, 13:05:39) [MSC v.1944 64 bit (AMD64)]"
  },
- "kitSha256": "bb173500b10c25268c7c8f201c6a81de685329c50c9bd533f18a5c0cadd9307c",
+ "kitSha256": "6ba59a656da025640915a8ca88bb86cbb6c00785caa52e33061637800079fbb8",
  "nonewf": {
-  "base": "nonewf18",
+  "base": "nonewf19",
   "casesSha256": "f15e8388eec6d71c09421e527debadf0b07eef06e7bcb27a9dfa33d524b96f6d",
   "targetDigests": {
    "NW-1": "1d7bc9472c1070666a6925c243683fa43c546a2b31ae32ac668bc150e6777b15",
@@ -115,18 +115,18 @@
    "NW-3": "53fdbd9cd842f630197da17bf728c6383019b83a632c9ec7d1d5e207d1173369"
   }
  },
- "note": "V4 final validation run config (revision 18). Pins only; no local paths.",
- "productCommitAtPinning": "fefa70eaa21b380ac7b01bb87404d7a41d97dfc4",
+ "note": "V4 final validation run config (revision 19). Pins only; no local paths.",
+ "productCommitAtPinning": "b581158e3bb6968894d9d443f6801860052fab21",
  "roles": {
   "main": {
-   "base": "final18",
+   "base": "final19",
    "canary": [
     "RV-30",
     "RV-31"
    ]
   },
   "repeat": {
-   "base": "repeat18",
+   "base": "repeat19",
    "only": [
     "RV-15",
     "RV-18",
@@ -136,8 +136,8 @@
   }
  },
  "ru3": {
-  "base": "realuse18",
-  "protocolSha256": "dea94b09f6b164bdf3a85d9bee79824f884826e08c5c50386987acb554c322c4",
+  "base": "realuse19",
+  "protocolSha256": "a5026c8872bfccc053d023d8949b14ae2293c3428b52b3a40de0f8e5c2d5a736",
   "reviewPromptSha256": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
   "targetDigests": {
    "RU-3": "f6be79fe6bf35255e42b721813c29cd321adedc1129d8a7908e484d9ced900f9"
@@ -202,13 +202,13 @@
    "closure.py": "2db925de86be2f703b4f7fea80d6c86c155f6315793fe5dff036aa37197e4e4d",
    "kitcli.py": "6a631f8b89740d88b6b6e7d8d5e1e52220fe8731a0950a0dc41dedb6e0e5d70a",
    "nonewf.py": "56ac0586fcd62b10db6cb0f75bf2823a77bfe02eb1a56572d88d28d828359257",
-   "realuse5-protocol.json": "dea94b09f6b164bdf3a85d9bee79824f884826e08c5c50386987acb554c322c4",
+   "realuse5-protocol.json": "a5026c8872bfccc053d023d8949b14ae2293c3428b52b3a40de0f8e5c2d5a736",
    "realuse5-r5-review-prompt.md": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
    "realuse5.py": "f7449521dea6174aa7887db8ccd10c55817fe0a7d9bd9314f4c94aaa7708e172",
    "relman.py": "e6d155e898d9104bda4123d73ee39a6ed468364b73334ca801f3b0b5f4de642a",
-   "relval.py": "627d4b6905eddba9ab9cd806459de641c94da3634b17e066399b08ef9efed849",
+   "relval.py": "67ed1c37f18be2655d4b24945000dadc82c18b8218c33fb0fe28b51475f4aedf",
    "runner_evidence.py": "cd32952f1fd63b560281405dfe1ca13ba7863c73726e0b4fbed3f27d1570894c"
   }
  },
- "version": "v4-final-run-config/4"
+ "version": "v4-final-run-config/5"
 }
