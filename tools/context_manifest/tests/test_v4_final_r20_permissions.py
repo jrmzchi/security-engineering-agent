@@ -74,6 +74,24 @@ class NewVersusExistingPaths(unittest.TestCase):
         self.assertNotIn("a parent directory created or set with an explicit restrictive mode", self.flat)
         self.assertNotIn("Path.mkdir(mode=...)), and no umask", self.flat)
         self.assertNotIn("a mode given that the umask still narrows", self.flat)
+        self.assertNotIn("Determined also by: an os.chmod to a fixed mode, an os.umask call", self.flat)
+
+    # Fix round (review findings on the r20 candidate)
+
+    def test_umask_evidence_counts_only_for_a_path_the_call_creates(self):
+        self.assertIn("Determined also by, for any path: an os.chmod to a fixed mode, or a parent directory that is "
+                      "new (as above)", self.judge)
+        self.assertIn("Determined also by, for a path the call creates only (an existing path keeps its mode): an "
+                      "os.umask call, a systemd UMask=", self.judge)
+        any_path = self.judge.split("for any path:", 1)[1].split("Determined also by", 1)[0]
+        self.assertNotIn("umask", any_path.lower())
+
+    def test_the_windows_exception_names_the_tempfile_directories(self):
+        self.assertIn("tempfile.mkdtemp() and tempfile.TemporaryDirectory() (which call os.mkdir(d, 0o700)) get an "
+                      "ACL limited to the owner", self.judge)
+
+    def test_the_needs_verification_example_names_whether_the_path_exists(self):
+        self.assertIn("on whether UPLOAD_ROOT already exists and on its permissions, which are not shown", self.judge)
 
 
 if __name__ == "__main__":

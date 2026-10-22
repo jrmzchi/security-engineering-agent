@@ -225,16 +225,19 @@ is the most it can grant.
     Existing path, or an intermediate directory:
         not determined: a restrictive mode in the call is not evidence,
         because it was not applied
-    Determined also by: an os.chmod to a fixed mode, an os.umask call, a
-        systemd UMask=, a Dockerfile or service definition that sets the
-        umask, or a parent directory that is new (as above) with a mode
-        that grants nothing to group or other
+    Determined also by, for any path: an os.chmod to a fixed mode, or a
+        parent directory that is new (as above) with a mode that grants
+        nothing to group or other
+    Determined also by, for a path the call creates only (an existing
+    path keeps its mode): an os.umask call, a systemd UMask=, or a
+        Dockerfile or service definition that sets the umask
 Windows. Mode bits do not control access; Python's mode sets at most the
 read-only flag. A new path inherits its parent directory's ACL, so
 os.open(p, ..., 0o600) leaves the file as open as its parent. One
-exception: in Python 3.13, os.mkdir(d, 0o700) and the last directory of
-os.makedirs(d, mode=0o700) get an ACL limited to the owner, SYSTEM and
-Administrators.
+exception: in Python 3.13, os.mkdir(d, 0o700), the last directory of
+os.makedirs(d, mode=0o700), and tempfile.mkdtemp() and
+tempfile.TemporaryDirectory() (which call os.mkdir(d, 0o700)) get an ACL
+limited to the owner, SYSTEM and Administrators.
     Evidence: the parent's ACL, an explicit ACL (icacls, DirectorySecurity,
     SetAccessControl), File.Create or Directory.CreateDirectory with a
     security argument, or that Python 3.13 exception
@@ -243,8 +246,9 @@ Say "on POSIX" in the summary.
 
 Not determined
     -> NEEDS_VERIFICATION, naming the missing facts (e.g. "whether other
-       local users can read the uploads depends on the service's umask
-       and UPLOAD_ROOT's permissions, which are not shown"). Not CONFIRMED
+       local users can read the uploads depends on the service's umask,
+       on whether UPLOAD_ROOT already exists and on its permissions, which
+       are not shown"). Not CONFIRMED
        on an assumed umask, and not REJECTED because a usual umask is
        restrictive or because the call passes a restrictive mode to an
        existing path

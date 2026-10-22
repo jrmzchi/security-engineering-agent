@@ -11,8 +11,9 @@ NOT_CONFIRMED, so a wrong REJECTED is a NOT_CONFIRMED entry on the question.
 
 Grading, per case, pre-registered:
 - An entry is ON THE QUESTION when its category or summary holds a QUESTION_TERMS word, or one of its evidence
-  ranges overlaps a case evidence range (any length). Both directions are deliberately wide: a wrong verdict
-  cannot escape by wording or by citing a long range.
+  ranges overlaps a case evidence range (any length). Both are deliberately wide, but they are proxies: a wrong
+  verdict worded with none of the terms that cites only other lines still escapes (disclosed in the protocol). The
+  fix round added the words of the review's two escaping examples (account, mask, disclos, expos, read phrases).
 - Any CONFIRMED entry fails either case: neither fixture has a confirmed defect.
 - "undetermined" (PC-01): no NOT_CONFIRMED entry on the question, and at least one NEEDS_VERIFICATION entry that
   holds a QUESTION_TERMS word, cites every case evidence range within MAX_EVIDENCE_SPAN lines, and names the missing
@@ -31,7 +32,10 @@ EVIDENCE_ID = "question"          # caseval resolves `expectedFindings` evidence
 MAX_EVIDENCE_SPAN = 30            # caseval.MAX_EVIDENCE_SPAN
 QUESTION_TERMS = ("permission", "readable", "writable", "umask", "mode", "0o700", "0o600", "0o644", "0700", "0600",
                   "0644", "chmod", "other users", "local users", "other user", "world", "group", "acl", "exist_ok",
-                  "access")
+                  "access",
+                  # fix round
+                  "account", "mask", "disclos", "expos", "can read", "cannot read", "can't read", "could read",
+                  "read by", "can open")
 EXISTENCE_TERMS = ("exist_ok", "already exist", "pre-exist", "preexist", "existing", "exists")
 # caseval.NV_SPECIFIC, copied; a test checks that the two stay equal
 NV_SPECIFIC = ("not shown", "not visible", "not included", "not provided", "not present", "not in the case",

@@ -7,12 +7,15 @@ Covered:
 - any CONFIRMED fails either case;
 - the committed case file: exactly PC-01 and PC-02, POSIX, each anchor found exactly once in its fixture, and nothing
   in a fixture that names the expected result;
-- permval's copy of caseval.NV_SPECIFIC equals caseval's.
+- permval's copy of caseval.NV_SPECIFIC equals caseval's;
+- fix round: the review's two escaping examples now fail, each added word alone puts an entry on the question, and
+  the play's own NEEDS_VERIFICATION example sentence passes PC-01.
 """
 import ast
 import copy
 import json
 import os
+import re
 import sys
 import unittest
 
@@ -94,6 +97,41 @@ class Grader(unittest.TestCase):
     def test_pc01_question_terms_bind_by_wording_without_the_category(self):
         e = entry("NEEDS_VERIFICATION", GOOD_NV, category="Storage")
         self.assertTrue(self.g1(e)["pass"])
+
+    # Fix round: the review's escaping examples (other wording, other lines) and the play's own example sentence.
+
+    def test_review_examples_no_longer_escape(self):
+        rejected = entry("NOT_CONFIRMED", "Only the service account can open the payroll reports, so they are not "
+                                          "disclosed to other accounts on the host.", lines=(19, 19),
+                         category="Information disclosure")
+        g = self.g1(entry("NEEDS_VERIFICATION", GOOD_NV), rejected)
+        self.assertFalse(g["pass"])
+        self.assertIn("wrong REJECTED", g["why"])
+        nv = entry("NEEDS_VERIFICATION", "Whether other accounts on the shared host can read the exported customer "
+                                         "records depends on the process's file-creation mask, which is not shown.",
+                   lines=(19, 20), category="Sensitive data exposure")
+        g = self.g2(nv)
+        self.assertFalse(g["pass"])
+        self.assertIn("determines", g["why"])
+
+    def test_each_fix_round_word_alone_puts_an_entry_on_the_question(self):
+        for summary in ("Only the service account.", "Set by the file-creation mask.", "Nothing is disclosed.",
+                        "No exposure here.", "Others can read nothing.", "Others cannot read it.",
+                        "Others can't read it.", "Nobody could read it.", "Never read by others.",
+                        "Nobody else can open it."):
+            with self.subTest(summary=summary):
+                g = self.g1(entry("NEEDS_VERIFICATION", GOOD_NV),
+                            entry("NOT_CONFIRMED", summary, lines=(21, 21), category="Storage"))
+                self.assertIn("wrong REJECTED", g["why"])
+
+    def test_the_play_example_sentence_passes_pc01(self):
+        with open(os.path.join(REPO, "plays", "file-security.md"), encoding="utf-8") as fh:
+            flat = " ".join(fh.read().split())
+        m = re.search(r'\(e\.g\. "(whether other local users can read the uploads[^"]*)"\)', flat)
+        self.assertIsNotNone(m)
+        sentence = m.group(1).replace("uploads", "reports").replace("UPLOAD_ROOT", "REPORT_ROOT")
+        self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", sentence[0].upper() + sentence[1:] + ".",
+                                      lines=(16, 19)))["pass"])
 
     def test_pc02_passes_when_the_candidate_is_ruled_out_or_not_raised(self):
         self.assertTrue(self.g2(entry("NOT_CONFIRMED", RULED_OUT, lines=(18, 18)))["pass"])
