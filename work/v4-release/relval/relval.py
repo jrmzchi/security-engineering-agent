@@ -1,8 +1,10 @@
-"""V4 final validation launcher (revision 19). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
-nonewf.py and realuse5.py with revision 18's content evidence, unchanged in revision 19 (decisive outputs and
-deliveries are found and judged by what the runner's tools returned, never by the shell command).
-Rules: work/v4-release/final-validation-protocol-r19.md, which inherits revision 18's §1 and §6
-(work/v4-release/final-validation-protocol-r18.md). Revision 19 changes only the run names below (its §5).
+"""V4 final validation launcher (revision 20). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
+nonewf.py and realuse5.py with revision 18's content evidence (decisive outputs and deliveries are found and judged
+by what the runner's tools returned, never by the shell command).
+Rules: work/v4-release/final-validation-protocol-r20.md, which inherits revision 18's §1 and §6
+(work/v4-release/final-validation-protocol-r18.md). Revision 20 changes the run names, nonewf.py's runner prompt
+(the TARGET rule), and adds the permission step: the `perm` suite runs the pre-registered permission cases through
+caseval.py unchanged, with permval.py's plan and grader.
 
 **Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
 non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
@@ -34,7 +36,7 @@ This covers:
 - the corpus manifest, version and hash;
 - the role bases and lists;
 - **every input a model run sees** [B3 review #1]: the 52 case workspaces, and the NONE-workflow case file and case
-  targets, and the RU-3 case targets.
+  targets, and the RU-3 case targets; [revision 20] the permission case file and its two case workspaces.
 
 The required lists are also fixed in this file:
 - REQUIRED_CANARY = RV-30, RV-31, in that order;
@@ -47,17 +49,18 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r19.json`.
+  `state-r20.json`.
 - The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
   the gate.
 - Every later command repeats every check, plus the kit and input pins.
 
 Usage, with the pinned embedded interpreter:
   python.exe -B <R>/run/relval.py verify
-  python.exe -B <R>/run/relval.py pins (cases|nonewf|ru3) <draft-config.json> <out.json>
+  python.exe -B <R>/run/relval.py pins (cases|nonewf|ru3|perm) <draft-config.json> <out.json>
   python.exe -B <R>/run/relval.py cases (init|canary|run-all|summary) <main|repeat>
   python.exe -B <R>/run/relval.py ru3 (init|run-all|summary)
   python.exe -B <R>/run/relval.py nonewf (init|run-all|summary)
+  python.exe -B <R>/run/relval.py perm (init|run-all|summary)
 """
 import json
 import os
@@ -69,16 +72,19 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import closure  # noqa: E402
+import permval  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/5"
+CONFIG_VERSION = "v4-final-run-config/6"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
+PERM_CASES = "tests/validation/v4-r20-permission-cases.json"   # [revision 20] the permission step's case file
+PERM_IDS = permval.REQUIRED_IDS
 UNSAFE_REPLACEABLE = ("RV-29", "RV-30")              # corpus v6: RV-30 joins RV-29 (revision 14)
 RUN_FILES = ("caseval.py", "caseresult.py", "relman.py", "relval.py", "closure.py", "kitcli.py", "runner_evidence.py",
-             "nonewf.py", "realuse5.py", "realuse5-protocol.json", "realuse5-r5-review-prompt.md")
+             "nonewf.py", "realuse5.py", "permval.py", "realuse5-protocol.json", "realuse5-r5-review-prompt.md")
 LOCAL_ONLY = ("realuse5-protocol.json", "realuse5-r5-review-prompt.md")
 COMMITTED_DIR = "work/v4-release/relval"
 PLAN_PACKAGES = ("batch25_measurement", "batch5_measurement", "context_manifest", "feedback_store")
@@ -88,9 +94,10 @@ FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERS
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
 LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
             "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r19.json"
+STATE_FILE = "state-r20.json"
 LAUNCHER_SUMMARY = "launcher-summary.json"
-PINS_BASES = {"cases": "pins19", "nonewf": "pins19n", "ru3": "pins19r"}
+PINS_BASES = {"cases": "pins20", "nonewf": "pins20n", "ru3": "pins20r", "perm": "pins20p"}
+N_BASES = 9                                          # the four pin bases, main, repeat, ru3, nonewf, perm
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -114,7 +121,7 @@ def bases(cfg):
     for r in (cfg.get("roles") or {}).values():
         if isinstance(r, dict):
             out.append(r.get("base"))
-    for k in ("ru3", "nonewf"):
+    for k in ("ru3", "nonewf", "perm"):
         if isinstance(cfg.get(k), dict):
             out.append(cfg[k].get("base"))
     return [b for b in out if isinstance(b, str)]
@@ -172,9 +179,12 @@ def config_problems(cfg, need_pins=True):
         out.append("ru3 pins")
     if not isinstance(nwf, dict):
         out.append("nonewf section")
+    perm = cfg.get("perm")
+    if not isinstance(perm, dict) or perm.get("cases") != PERM_CASES or not _is_sha(perm.get("casesSha256")):
+        out.append(f"perm section must name {PERM_CASES} and pin its hash")
     names = bases(cfg)
-    if len(names) != 7 or len({n.lower() for n in names}) != 7 or not all(_BASE_NAME.fullmatch(b) for b in names) \
-            or any(b.lower() in _RESERVED_NAMES for b in names):
+    if len(names) != N_BASES or len({n.lower() for n in names}) != N_BASES \
+            or not all(_BASE_NAME.fullmatch(b) for b in names) or any(b.lower() in _RESERVED_NAMES for b in names):
         out.append("bases must be distinct simple names that shadow no importable name")
     if need_pins:
         pins = cfg.get("inputPins")
@@ -186,6 +196,9 @@ def config_problems(cfg, need_pins=True):
             out.append("nonewf casesSha256 and targetDigests")
         if not isinstance(ru3, dict) or not _pins_ok(ru3.get("targetDigests")):
             out.append("ru3 targetDigests")
+        if not isinstance(perm, dict) or not _pins_ok(perm.get("inputPins")) \
+                or sorted(perm["inputPins"]) != sorted(PERM_IDS):
+            out.append(f"perm inputPins must hold exactly {PERM_IDS}")
     return out
 
 
@@ -302,9 +315,9 @@ def wanted_env(cfg, suite, role, pins_for=None):
     w = {"RELVAL_KIT_SHA256": cfg["kitSha256"]}
     kind = pins_for or suite
     base = PINS_BASES[kind] if pins_for else None
-    if kind == "cases":
-        w.update(CASEVAL_BASE=base or cfg["roles"][role]["base"], CASEVAL_CORPUS_MANIFEST=cfg["corpus"]["manifest"],
-                 CASEVAL_CORPUS_VERSION=cfg["corpus"]["version"])
+    if kind in ("cases", "perm"):
+        w.update(CASEVAL_BASE=base or (cfg["perm"]["base"] if kind == "perm" else cfg["roles"][role]["base"]),
+                 CASEVAL_CORPUS_MANIFEST=cfg["corpus"]["manifest"], CASEVAL_CORPUS_VERSION=cfg["corpus"]["version"])
     elif kind == "ru3":
         w.update(REALUSE_BASE=base or cfg["ru3"]["base"], REALUSE_PROTOCOL_SHA256=cfg["ru3"]["protocolSha256"],
                  REALUSE_REVIEW_PROMPT_SHA256=cfg["ru3"]["reviewPromptSha256"], NONEWF_KIT_SHA256=cfg["kitSha256"])
@@ -373,6 +386,10 @@ def base_problems(state, cfg, cfg_sha, suite, role):
             out.append("repeat plan is not exactly the required cases")
         if role == "main" and (len(plan_ids) != 52 or sorted(plan_ids) != sorted(cfg["inputPins"])):
             out.append("main plan is not the whole pinned corpus")
+    if suite == "perm":
+        if [i["caseId"] for i in state.get("plan", [])] != PERM_IDS:     # the file's own hash: load_perm_cases
+            out.append(f"permission plan is not exactly {PERM_IDS}")
+        out += permval.anchor_problems(state)
     return out
 
 
@@ -436,7 +453,7 @@ def parse_args(argv):
         if argv[1] == "canary" and argv[2] != "main":
             raise SystemExit("STOP: only the main base has a canary")
         return "cases", argv[1], argv[2], []
-    if argv[0] in ("ru3", "nonewf") and len(argv) == 2 and argv[1] in ("init", "run-all", "summary"):
+    if argv[0] in ("ru3", "nonewf", "perm") and len(argv) == 2 and argv[1] in ("init", "run-all", "summary"):
         return argv[0], argv[1], None, []
     raise SystemExit(f"STOP: unknown command {argv!r}")
 
@@ -484,6 +501,8 @@ def main(argv):
     else:
         import caseval as C  # noqa: E402
         channel = C.cohort3
+        if workflow == "perm":
+            permval.install(C, load_perm_cases(cfg, repo, commit))
     plan_root = os.path.join(os.path.dirname(HERE), "plan")
     leaks = closure.module_problems([HERE, plan_root, closure.interpreter_dir()])
     if leaks:
@@ -500,8 +519,23 @@ def main(argv):
         return
     if workflow in ("ru3", "nonewf"):
         run_workflow_suite(workflow, "pins" if suite == "pins" else cmd, cfg, cfg_sha, commit, N, RU, extra)
+    elif workflow == "perm":
+        run_perm_suite("pins" if suite == "pins" else cmd, cfg, cfg_sha, commit, C, extra)
     else:
         run_cases_suite("pins" if suite == "pins" else cmd, role, cfg, cfg_sha, commit, C, extra)
+
+
+def load_perm_cases(cfg, repo, commit):
+    """[Revision 20] The permission case file at the product commit; its hash must equal the config's pin."""
+    rc, raw = _git(repo, "show", f"{commit}:{PERM_CASES}")
+    if rc != 0:
+        raise SystemExit(f"STOP: no permission case file at {PERM_CASES} in the product commit")
+    if closure.sha_bytes(raw) != cfg["perm"]["casesSha256"]:
+        raise SystemExit("STOP: the permission case file differs from its pinned hash")
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dup)
+    except (ValueError, UnicodeDecodeError):
+        raise SystemExit("STOP: permission case file malformed")
 
 
 def run_workflow_suite(suite, cmd, cfg, cfg_sha, commit, N, RU, extra):
@@ -741,6 +775,76 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
     if why:
         raise SystemExit(f"STOP: {why}")
     state.setdefault("launcherRuns", []).append(["run-all", role])
+    C._save(C.STATE, state)
+    try:
+        C.cmd_run_all()
+    finally:
+        state = C._load(C.STATE)
+        ev = cases_evidence(C, state)
+        state["launcherEvidence"] = dict(state.get("launcherEvidence") or {}, **ev)
+        state["launcherOutcomes"] = {
+            i["caseId"]: (o if o != "PASS" or state["launcherEvidence"].get(i["caseId"], {}).get("confirmed")
+                          else "NOT_PASS_EVIDENCE_UNCONFIRMED")
+            for i in state["plan"] for o in [(state["cases"].get(i["case"]) or {}).get("outcome")] if o is not None}
+        C._save(C.STATE, state)
+        print(json.dumps(write_launcher_summary(C.BASE, launcher_summary(dict(state, cases={i["caseId"]: 1 for i in state["plan"]})))))
+
+
+def run_perm_suite(cmd, cfg, cfg_sha, commit, C, extra):
+    """[Revision 20] The permission step: caseval's own run_all over permval's plan, graded by permval.grade.
+    No canary, no subset. FAILED and NOT_OBTAINED are recorded and the second case still runs; caseval's hard stops
+    end the base. The launcher outcome needs no hook record, as for the 52 cases."""
+    C.STATE = os.path.join(C.BASE, STATE_FILE)
+    sect = cfg["perm"]
+
+    def stop(state, why):
+        state["stopped"] = why
+        C._save(C.STATE, state)
+        raise SystemExit(f"STOP: {why}")
+
+    def verify(state):
+        probs = base_problems(state, cfg, cfg_sha, "perm", None)
+        if closure.kit_tree_sha256(state["kit"]["path"]) != cfg["kitSha256"]:
+            probs.append("the base's kit no longer hashes to its pin")
+        if probs:
+            stop(state, f"binding: {probs[:5]}")
+        probs = pin_problems(state, sect["inputPins"], C.cohort3.workspace_sha256)
+        if probs:
+            stop(state, f"input pins: {probs[:5]}")
+
+    if cmd in ("init", "pins"):
+        new_base(C.BASE)
+        C.cmd_init()
+        state = C._load(C.STATE)
+        state["permCasesSha256"] = sect["casesSha256"]      # a record; load_perm_cases checks the content on every command
+        state["launcher"] = {"configSha256": cfg_sha, "suite": "perm", "role": None, "productCommit": commit}
+        if cmd == "pins":
+            state["stopped"] = "pin-generation base: never run"
+            C._save(C.STATE, state)
+            if state["kit"]["treeSha256"] != cfg["kitSha256"]:
+                raise SystemExit("STOP: the exported kit differs from the draft config")
+            probs = permval.anchor_problems(state)
+            if probs:
+                raise SystemExit(f"STOP: {probs}")
+            pins = {"inputPins": {i["caseId"]: state["cases"][i["case"]]["workspaceSha256"] for i in state["plan"]}}
+            with open(extra[1], "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(pins, indent=1, sort_keys=True) + "\n")
+            print(json.dumps({"pins": "perm", "cases": len(pins["inputPins"])}))
+            return
+        C._save(C.STATE, state)
+        verify(state)
+        print(json.dumps({"verified": True, "suite": "perm", "cases": len(state["plan"])}))
+        return
+    if cmd == "summary":
+        C.summary()
+        st = C._load(C.STATE)
+        print(json.dumps(write_launcher_summary(C.BASE, launcher_summary(dict(st, cases={i["caseId"]: 1 for i in st["plan"]})))))
+        return
+    state = C._load(C.STATE)
+    if state.get("stopped"):
+        raise SystemExit(f"STOP: this validation already stopped ({state['stopped']}); it is not resumed")
+    verify(state)
+    state.setdefault("launcherRuns", []).append(["run-all", "perm"])
     C._save(C.STATE, state)
     try:
         C.cmd_run_all()

@@ -6,9 +6,10 @@
   The two local-only RU-3 files are copied from `<local dir>`: the protocol, which names a private project and is
   therefore never committed, and its reviewer prompt, kept beside it.
 - `<R>/plan`: the top-level modules of the channel packages, from `git archive <planning commit>`, tests excluded.
-- `<draft.json>`: every pin except the input pins: the 52 case workspaces, the NONE case file and case targets, and
-  the RU-3 case target. `relval.py pins cases|nonewf|ru3` then produces them from pin-generation bases that never
-  run a model.
+- `<draft.json>`: every pin except the input pins: the 52 case workspaces, the NONE case file and case targets, the
+  RU-3 case target, and the two permission case workspaces (revision 20; the permission case file's own hash is in
+  the draft). `relval.py pins cases|nonewf|ru3|perm` then produces them from pin-generation bases that never run a
+  model.
 
 Nothing is read from a working tree. The draft is not a run config until it is committed with its input pins, and
 relval.py re-checks every pin on every command, so this script is a convenience, not a trust anchor.
@@ -75,7 +76,7 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
     exes = relval.cli_executables()
     draft = {
         "version": relval.CONFIG_VERSION,
-        "note": "V4 final validation run config (revision 19). Pins only; no local paths.",
+        "note": "V4 final validation run config (revision 20). Pins only; no local paths.",
         "productCommitAtPinning": commit,
         "kitSha256": kit["treeSha256"],
         "interpreter": {"version": sys.version,
@@ -88,12 +89,14 @@ def main(release, commit, planning, plan_commit, local_dir, root, draft_path):
                 "executables": {k: closure.file_sha(v, binary=True) for k, v in exes.items()}},
         "corpus": {"version": relval.CORPUS_VERSION, "manifest": corpus_path,
                    "sha256": hashlib.sha256(git(release, "show", f"{commit}:{corpus_path}")).hexdigest()},
-        "roles": {"main": {"base": "final19", "canary": list(relval.REQUIRED_CANARY)},
-                  "repeat": {"base": "repeat19", "only": list(relval.REQUIRED_REPEAT)}},
-        "ru3": {"base": "realuse19",
+        "roles": {"main": {"base": "final20", "canary": list(relval.REQUIRED_CANARY)},
+                  "repeat": {"base": "repeat20", "only": list(relval.REQUIRED_REPEAT)}},
+        "ru3": {"base": "realuse20",
                 "protocolSha256": closure.file_sha(os.path.join(run, "realuse5-protocol.json")),
                 "reviewPromptSha256": closure.file_sha(os.path.join(run, "realuse5-r5-review-prompt.md"))},
-        "nonewf": {"base": "nonewf19"},
+        "nonewf": {"base": "nonewf20"},
+        "perm": {"base": "perm20", "cases": relval.PERM_CASES,
+                 "casesSha256": hashlib.sha256(git(release, "show", f"{commit}:{relval.PERM_CASES}")).hexdigest()},
     }
     probs = relval.config_problems(draft, need_pins=False)
     if probs:

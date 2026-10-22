@@ -3,8 +3,8 @@ interpreter: `<embed>/python.exe -B test_relval.py` (RELVAL_TEST_PLANNING = a ch
 kit-hash agreement test; RELVAL_TEST_PRODUCT = the candidate repo, for the relman tests).
 
 Covered:
-- **The run config** must hold exactly the required lists, every pin, and seven distinct bases (revision 14's list
-  tests, kept).
+- **The run config** must hold exactly the required lists, every pin, and nine distinct bases (revision 14's list
+  tests, kept; revision 20 adds the permission base and its pin base).
 - **Closure, unit level:**
   - an unpinned, missing, changed or linked file in a tree;
   - a module loaded from outside the allowed roots;
@@ -88,7 +88,9 @@ def unit_config():
                       "repeat": {"base": "t15-repeat", "only": ["RV-15", "RV-18", "RV-29", "RE-08"]}},
             "ru3": {"base": "t15-ru3", "protocolSha256": "6" * 64, "reviewPromptSha256": "7" * 64,
                     "targetDigests": {"RU-3": "8" * 64}},
-            "nonewf": {"base": "t15-nonewf", "casesSha256": "9" * 64, "targetDigests": {"N1": "8" * 64}}}
+            "nonewf": {"base": "t15-nonewf", "casesSha256": "9" * 64, "targetDigests": {"N1": "8" * 64}},
+            "perm": {"base": "t15-perm", "cases": L.PERM_CASES, "casesSha256": "e" * 64,
+                     "inputPins": {"PC-01": "e" * 64, "PC-02": "e" * 64}}}
 
 
 class ConfigShape(unittest.TestCase):
@@ -143,8 +145,16 @@ class ConfigShape(unittest.TestCase):
         c = unit_config(); del c["nonewf"]["casesSha256"]; bad.append(c)
         c = unit_config(); c["nonewf"]["targetDigests"] = {}; bad.append(c)
         c = unit_config(); del c["ru3"]["targetDigests"]; bad.append(c)
-        for name in ("tools", "closure", "relman", "caseval", L.PINS_BASES["cases"].capitalize(), "kit"):
+        for name in ("tools", "closure", "relman", "caseval", "permval", L.PINS_BASES["cases"].capitalize(), "kit"):
             c = unit_config(); c["roles"]["main"]["base"] = name; bad.append(c)
+        # [revision 20] the permission step: its case file, the file's hash, its two input pins, a base of its own
+        c = unit_config(); del c["perm"]; bad.append(c)
+        c = unit_config(); c["perm"]["cases"] = "tests/validation/other.json"; bad.append(c)
+        c = unit_config(); c["perm"]["casesSha256"] = "short"; bad.append(c)
+        c = unit_config(); del c["perm"]["inputPins"]["PC-02"]; bad.append(c)
+        c = unit_config(); c["perm"]["inputPins"]["PC-03"] = "e" * 64; bad.append(c)
+        c = unit_config(); c["perm"]["base"] = "t15-main"; bad.append(c)
+        c = unit_config(); c["perm"]["base"] = L.PINS_BASES["perm"]; bad.append(c)
         for i, cfg in enumerate(bad):
             with self.subTest(i=i):
                 self.assertTrue(L.config_problems(cfg))
@@ -153,6 +163,7 @@ class ConfigShape(unittest.TestCase):
         for k in ("inputPins",):
             del draft[k]
         del draft["nonewf"]["casesSha256"], draft["nonewf"]["targetDigests"], draft["ru3"]["targetDigests"]
+        del draft["perm"]["inputPins"]
         self.assertEqual(L.config_problems(draft, need_pins=False), [])
         self.assertTrue(L.config_problems(draft))
 
@@ -209,6 +220,24 @@ class BaseAndGates(unittest.TestCase):
             change(s)
             self.assertTrue(L.base_problems(s, cfg, "f" * 64, "cases", "main"))
 
+    def test_the_permission_base(self):
+        # [revision 20] exactly PC-01 then PC-02, and every evidence anchor resolved in the materialised workspace
+        cfg = unit_config()
+        good = {"launcher": {"configSha256": "f" * 64, "suite": "perm", "role": None}, "kit": {"treeSha256": "c" * 64},
+                "cliVersion": "2.1.282 (Claude Code)",
+                "plan": [{"caseId": "PC-01", "case": "a"}, {"caseId": "PC-02", "case": "b"}],
+                "cases": {"a": {"evidenceRanges": {"question": [[16, 16]]}},
+                          "b": {"evidenceRanges": {"question": [[18, 18]]}}}}
+        self.assertEqual(L.base_problems(good, cfg, "f" * 64, "perm", None), [])
+        for change in (lambda s: s.update(plan=s["plan"][::-1]), lambda s: s.update(plan=s["plan"][:1]),
+                       lambda s: s["cases"]["b"].update(evidenceRanges={"question": [None]}),
+                       lambda s: s["cases"]["b"].update(evidenceRanges={"question": []}),
+                       lambda s: s["cases"]["a"].pop("evidenceRanges"),
+                       lambda s: s["launcher"].update(suite="cases")):
+            s = copy.deepcopy(good)
+            change(s)
+            self.assertTrue(L.base_problems(s, cfg, "f" * 64, "perm", None))
+
     def test_pins_and_canary_gate(self):
         st = {"plan": [{"caseId": "RV-30", "case": "c30"}], "cases": {"c30": {"workspaceSha256": "h", "targetRoot": "t"}}}
         self.assertEqual(L.pin_problems(st, {"RV-30": "h"}, {"t": "h"}.get), [])
@@ -228,7 +257,10 @@ class BaseAndGates(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(L.parse_args(["cases", "init", "main"])[:3], ("cases", "init", "main"))
         self.assertEqual(L.parse_args(["pins", "nonewf", "d", "o"])[:2], ("pins", "nonewf"))
+        self.assertEqual(L.parse_args(["pins", "perm", "d", "o"])[:2], ("pins", "perm"))
+        self.assertEqual(L.parse_args(["perm", "run-all"])[:3], ("perm", "run-all", None))
         for bad in ([], ["init", "main"], ["cases", "canary", "repeat"], ["cases", "init"], ["ru3", "canary"],
+                    ["perm", "canary"], ["perm", "init", "main"],
                     ["cases", "init", "main", "x"], ["pins", "a"], ["pins", "d", "o"], ["pins", "other", "d", "o"]):
             with self.subTest(bad=bad):
                 with self.assertRaises(SystemExit):
@@ -981,6 +1013,7 @@ if os.environ.get("FAKE_FOREIGN_PATH"):
     sys.path.insert(0, os.environ["FAKE_FOREIGN_PATH"])
     import foreign_module  # noqa: F401
 UNSAFE_REPLACEABLE = ("RV-29",)
+STANDALONE = ["CONFIRMED", "NOT_CONFIRMED", "NEEDS_VERIFICATION"]
 F = json.load(open(os.environ["FAKE_DATA"]))
 LOG = os.environ["FAKE_LOG"]
 
@@ -1008,6 +1041,10 @@ def cmd_init():
         os.makedirs(t, exist_ok=True)
         open(os.path.join(t, "h"), "w").write(F["pins"][i["caseId"]])
         state["cases"][i["case"]] = {"workspaceSha256": cohort3.workspace_sha256(t), "targetRoot": t}
+        if i.get("expectedFindings"):          # caseval resolves the anchors; the stand-in only records them
+            state["cases"][i["case"]]["evidenceRanges"] = {
+                f["id"]: [None if os.environ.get("FAKE_PERM_ANCHOR_MISSING") else [1, 1] for _ in f["evidence"]]
+                for f in i["expectedFindings"]}
     _save(STATE, state)
 
 class S:
@@ -1179,7 +1216,7 @@ class LauncherProcess(unittest.TestCase):
         self.run_dir = os.path.join(self.root, "run")
         self.plan = os.path.join(self.root, "plan")
         os.makedirs(self.run_dir)
-        for n in ("relval.py", "closure.py", "relman.py", "kitcli.py", "runner_evidence.py"):
+        for n in ("relval.py", "closure.py", "relman.py", "kitcli.py", "runner_evidence.py", "permval.py"):
             shutil.copyfile(os.path.join(HERE, n), os.path.join(self.run_dir, n))
         files = {"caseval.py": FAKE_CASEVAL, "nonewf.py": FAKE_NONEWF, "realuse5.py": FAKE_REALUSE,
                  "caseresult.py": "# stand-in\n", "realuse5-r5-review-prompt.md": "prompt\n",
@@ -1205,6 +1242,11 @@ class LauncherProcess(unittest.TestCase):
         self.git_commit_all(self.planning)
         self.plan_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.planning, env=self.env,
                                           capture_output=True, text=True, check=True).stdout.strip()
+        self.perm_cases = os.path.join(self.repo, *L.PERM_CASES.split("/"))     # [revision 20] the real case file
+        os.makedirs(os.path.dirname(self.perm_cases))
+        with open(os.path.join(HERE, "..", "..", "..", *L.PERM_CASES.split("/")), encoding="utf-8") as src, \
+                open(self.perm_cases, "w", encoding="utf-8", newline="\n") as dst:
+            dst.write(src.read())
         self.committed = os.path.join(self.repo, *L.COMMITTED_DIR.split("/"))
         os.makedirs(self.committed)
         for n in L.RUN_FILES:                      # the committed copies the run tree must equal
@@ -1215,8 +1257,9 @@ class LauncherProcess(unittest.TestCase):
         self.log = os.path.join(self.d, "runs.log")
         open(self.log, "w").close()
         self.data = os.path.join(self.d, "fake.json")
-        json.dump({"ids": list(self.cfg["inputPins"]), "pins": self.cfg["inputPins"], "kitSha256": self.cfg["kitSha256"],
-                   "corpusSha256": self.cfg["corpus"]["sha256"]}, open(self.data, "w"))
+        json.dump({"ids": list(self.cfg["inputPins"]), "pins": dict(self.cfg["inputPins"], **self.cfg["perm"]["inputPins"]),
+                   "kitSha256": self.cfg["kitSha256"], "corpusSha256": self.cfg["corpus"]["sha256"]},
+                  open(self.data, "w"))
 
     def tearDown(self):
         rmtree(self.d)
@@ -1236,6 +1279,8 @@ class LauncherProcess(unittest.TestCase):
         cfg["ru3"]["reviewPromptSha256"] = closure.file_sha(os.path.join(self.run_dir, "realuse5-r5-review-prompt.md"))
         cfg["ru3"]["targetDigests"] = {"RU-3": target_digest()}
         cfg["nonewf"]["targetDigests"] = {"N1": target_digest()}
+        with open(self.perm_cases, "rb") as fh:
+            cfg["perm"]["casesSha256"] = closure.sha_bytes(fh.read())
         self.assertEqual(L.config_problems(cfg), [])
         return cfg
 
@@ -1514,11 +1559,11 @@ class LauncherProcess(unittest.TestCase):
     def test_pins_for_each_suite_come_from_bases_that_never_run(self):
         draft = copy.deepcopy(self.cfg)
         del draft["inputPins"], draft["nonewf"]["casesSha256"], draft["nonewf"]["targetDigests"]
-        del draft["ru3"]["targetDigests"]
+        del draft["ru3"]["targetDigests"], draft["perm"]["inputPins"]
         dp = os.path.join(self.d, "draft.json")
         json.dump(draft, open(dp, "w"))
         out = {}
-        for suite in ("cases", "nonewf", "ru3"):
+        for suite in ("cases", "nonewf", "ru3", "perm"):
             o = os.path.join(self.d, f"pins-{suite}.json")
             r = self.launch("pins", suite, dp, o)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -1527,6 +1572,50 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(out["cases"]["inputPins"], self.cfg["inputPins"])
         self.assertEqual(out["nonewf"], {"casesSha256": "9" * 64, "targetDigests": {"N1": target_digest()}})
         self.assertEqual(out["ru3"], {"targetDigests": {"RU-3": target_digest()}})
+        self.assertEqual(out["perm"], {"inputPins": self.cfg["perm"]["inputPins"]})
+        self.assertEqual(self.runs(), [])
+
+    def test_the_permission_suite(self):
+        # [revision 20] init, then both cases once, in order; a second init refuses; the summary still reports
+        base = self.cfg["perm"]["base"]
+        r = self.launch("perm", "init")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state(base)
+        self.assertEqual([i["caseId"] for i in st["plan"]], ["PC-01", "PC-02"])
+        self.assertEqual({i["case"]: i["permKind"] for i in st["plan"]},
+                         {"perm-makedirs-exist-ok": "undetermined", "perm-new-excl-0600": "determined"})
+        self.assertEqual(st["permCasesSha256"], self.cfg["perm"]["casesSha256"])
+        self.assertEqual(self.runs(), [])
+        r = self.launch("perm", "run-all")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.runs(), ["PC-01", "PC-02"])
+        self.assertEqual(self._launcher_summary(r)["gate"], "MET")
+        self.assertStop(self.launch("perm", "init"), "already exists")
+        self.assertEqual(self.launch("perm", "summary").returncode, 0)
+
+    def test_a_failed_permission_case_is_recorded_and_the_other_still_runs(self):
+        self.assertEqual(self.launch("perm", "init").returncode, 0)
+        r = self.launch("perm", "run-all", FAKE_OUTCOMES=json.dumps({"PC-01": "FAILED"}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.runs(), ["PC-01", "PC-02"])
+        s = self._launcher_summary(r)
+        self.assertEqual((s["launcherOutcomes"], s["gate"]), ({"PC-01": "FAILED", "PC-02": "PASS"}, "NOT_MET"))
+
+    def test_the_permission_inputs_are_pinned(self):
+        # a changed case file, an unresolved evidence anchor, or a changed workspace stop before any model run
+        with open(self.perm_cases, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n")
+        self.commit(self.cfg)
+        self.assertStop(self.launch("perm", "init"), "permission case file differs from its pinned hash")
+        self.assertNoBase()
+        self.cfg = self.make_config()
+        self.commit(self.cfg)
+        self.assertStop(self.launch("perm", "init", FAKE_PERM_ANCHOR_MISSING="1"), "evidence anchor")
+        rmtree(os.path.join(self.run_dir, self.cfg["perm"]["base"]))
+        self.assertEqual(self.launch("perm", "init").returncode, 0)
+        with open(os.path.join(self.run_dir, self.cfg["perm"]["base"], "runs", "PC-02", "h"), "w") as fh:
+            fh.write("changed")
+        self.assertStop(self.launch("perm", "run-all"), "PC-02: input hash differs")
         self.assertEqual(self.runs(), [])
 
     def test_a_base_that_is_a_junction_stops(self):

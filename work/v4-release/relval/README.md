@@ -1,16 +1,17 @@
 # relval: V4 final validation (map)
 
 External validation adapters and their tests; not part of the product tree. Rules live in
-`work/v4-release/final-validation-protocol-r19.md` (it inherits revision 18's evidence rules,
-`final-validation-protocol-r18.md` §1, and changes only the run names). Several files are large (`test_relval.py` ~100 KB, the adapters
+`work/v4-release/final-validation-protocol-r20.md` (it inherits revision 18's evidence rules,
+`final-validation-protocol-r18.md` §1; revision 20 adds the permission step). Several files are large (`test_relval.py` ~100 KB, the adapters
 35–42 KB): locate with Grep on the names below, then Read with `offset`/`limit`.
 
 | File | Job | Start here |
 |---|---|---|
-| `relval.py` | Launcher (revision 19, revision 18's evidence rules): pins, closure and base checks, runs the suites, writes the summary | `main`, `static_problems`, `run_workflow_suite`, `run_cases_suite` |
+| `relval.py` | Launcher (revision 20, revision 18's evidence rules): pins, closure and base checks, runs the suites, writes the summary | `main`, `static_problems`, `run_workflow_suite`, `run_cases_suite`, `run_perm_suite` |
 | `closure.py` | Closure checks: tree digests, interpreter and module roots, subprocess guard | `tree_problems`, `install_subprocess_guard` |
 | `build_tree.py` | Materialises the run root from git objects; writes a draft run config | `main` |
 | `caseval.py` | The 52-case corpus: one isolated workspace and runner request per case, grading | `attempt`, `grade`, `grade_findings` |
+| `permval.py` | Revision 20 permission cases: plan from the pinned case file, and their grader (run through `caseval.py`) | `items`, `grade`, `install` |
 | `caseresult.py` | Case-bound result tool the runner reports through | `CaseServer`, `problems` |
 | `nonewf.py` | TARGETED/NONE workflow cases (NW-1..3); also the shared transcript parser | `events`, `issued_after`, `delivered`, `gate_calls`, `grade` |
 | `realuse5.py` | RU-3 real-use case; wraps `nonewf.events` (drops denied calls) | `manifest_source`, `procedure_deliveries`, `grade`, `run_review` |
@@ -27,6 +28,8 @@ most classes skip otherwise;
   `Revision18ContentEvidence`), plan binding, launcher as a process (`LauncherProcess`), `relman`
   (`RelmanProcess`), play delivery (`Revision17PlayDelivery`). Adapters are imported from a scratch copy by
   `_import_adapters`.
+- `test_permval.py`: the permission grader (a wrong REJECTED fails PC-01; unknown permissions fail PC-02), the
+  case file and its fixtures.
 - `test_transcript_shapes.py`: the parser's ordering assumptions on `testdata/shapes/*.jsonl` (shapes of real runner
   transcripts). Add the shape of every new runner transcript kept: `python -I extract_shapes.py testdata/shapes
   LABEL=path/to/transcript.jsonl`. Never commit a raw transcript.

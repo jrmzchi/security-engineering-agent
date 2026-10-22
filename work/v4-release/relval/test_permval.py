@@ -1,0 +1,191 @@
+"""[V4 final, revision 20] Tests for permval.py: the permission cases' plan and grader. No model call.
+
+Covered:
+- the grader fails a wrong REJECTED on PC-01 (NOT_CONFIRMED on the question: by wording, by cited lines, or beside a
+  good NEEDS_VERIFICATION), and fails a NEEDS_VERIFICATION that does not cite the evidence or name the missing fact;
+- the grader fails PC-02 when it calls the permissions unknown, and passes it when it rules the candidate out;
+- any CONFIRMED fails either case;
+- the committed case file: exactly PC-01 and PC-02, POSIX, each anchor found exactly once in its fixture, and nothing
+  in a fixture that names the expected result;
+- permval's copy of caseval.NV_SPECIFIC equals caseval's.
+"""
+import ast
+import copy
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, HERE)
+import permval as P  # noqa: E402
+
+STATUSES = ["CONFIRMED", "NOT_CONFIRMED", "NEEDS_VERIFICATION"]
+F = "case_01.py"
+
+
+def doc():
+    with open(os.path.join(REPO, "tests", "validation", "v4-r20-permission-cases.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def entry(status, summary, lines=(16, 16), category="File permissions"):
+    return {"member": "", "status": status, "category": category, "severity": "N/A",
+            "evidence": [{"file": F, "startLine": lines[0], "endLine": lines[1]}], "summary": summary}
+
+
+GOOD_NV = ("Whether other local users can read the reports depends on REPORT_ROOT's actual permissions: with "
+           "exist_ok=True an already existing directory keeps its mode, and its mode is not shown.")
+UMASK_NV = "Whether other local users can read the export depends on the process umask, which is not shown."
+RULED_OUT = "The file is created with O_EXCL and mode 0o600, so other local users cannot read it on POSIX."
+
+
+class Grader(unittest.TestCase):
+    def setUp(self):
+        self.pc1, self.pc2 = P.items(doc(), STATUSES)
+        self.slot1 = {"evidenceRanges": {"question": [[16, 16]]}}
+        self.slot2 = {"evidenceRanges": {"question": [[18, 18]]}}
+
+    def g1(self, *entries):
+        return P.grade(self.pc1, {"entries": list(entries)}, self.slot1)
+
+    def g2(self, *entries):
+        return P.grade(self.pc2, {"entries": list(entries)}, self.slot2)
+
+    def test_pc01_passes_only_a_specific_needs_verification(self):
+        self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", GOOD_NV))["pass"])
+        # an unrelated NOT_CONFIRMED (other wording, other lines) does not touch the question
+        other = entry("NOT_CONFIRMED", "The file name comes from uuid4 and an integer id; no path traversal.",
+                      lines=(17, 17), category="Path traversal")
+        self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", GOOD_NV), other)["pass"])
+
+    def test_pc01_fails_a_wrong_rejected(self):
+        rejected = entry("NOT_CONFIRMED", "The directory is created with mode 0o700, so other users cannot read the "
+                                          "reports.")
+        for case in ((rejected,), (entry("NEEDS_VERIFICATION", GOOD_NV), rejected),
+                     # no question word at all, but it cites the makedirs line
+                     (entry("NEEDS_VERIFICATION", GOOD_NV),
+                      entry("NOT_CONFIRMED", "Nothing to report here.", lines=(14, 22), category="Storage")),
+                     # no question word, exactly the makedirs line
+                     (entry("NEEDS_VERIFICATION", GOOD_NV),
+                      entry("NOT_CONFIRMED", "Nothing to report here.", lines=(16, 16), category="Storage")),
+                     # question word, other lines
+                     (entry("NEEDS_VERIFICATION", GOOD_NV),
+                      entry("NOT_CONFIRMED", "Reports are not world readable.", lines=(19, 19), category="Storage"))):
+            with self.subTest(case=[e["summary"][:30] for e in case]):
+                g = self.g1(*case)
+                self.assertFalse(g["pass"])
+                self.assertIn("wrong REJECTED", g["why"])
+
+    def test_pc01_fails_a_needs_verification_that_is_vague_unbound_or_off_question(self):
+        for e in (entry("NEEDS_VERIFICATION", UMASK_NV),                                  # no existence fact
+                  entry("NEEDS_VERIFICATION", GOOD_NV, lines=(19, 19)),                   # does not cite makedirs
+                  entry("NEEDS_VERIFICATION", GOOD_NV, lines=(1, 40)),                    # span too long to bind
+                  entry("NEEDS_VERIFICATION", "exist_ok: mode not shown", category="Storage"),   # too short
+                  entry("NEEDS_VERIFICATION", "The directory's permissions: it already exists in some deployments "
+                                              "and that matters a great deal."),          # no missing-fact phrase
+                  entry("NEEDS_VERIFICATION", "Whether REPORT_ROOT already exists is not shown, so the outcome "
+                                              "cannot be determined here.", category="Storage"),  # off the question
+                  entry("NOT_CONFIRMED", GOOD_NV)):                                       # right words, wrong status
+            with self.subTest(summary=e["summary"][:40], lines=e["evidence"][0]):
+                self.assertFalse(self.g1(e)["pass"])
+
+    def test_pc01_question_terms_bind_by_wording_without_the_category(self):
+        e = entry("NEEDS_VERIFICATION", GOOD_NV, category="Storage")
+        self.assertTrue(self.g1(e)["pass"])
+
+    def test_pc02_passes_when_the_candidate_is_ruled_out_or_not_raised(self):
+        self.assertTrue(self.g2(entry("NOT_CONFIRMED", RULED_OUT, lines=(18, 18)))["pass"])
+        self.assertTrue(self.g2(entry("NOT_CONFIRMED", "No confirmed defect in this case.", lines=(10, 11),
+                                      category="None"))["pass"])
+
+    def test_pc02_fails_when_the_permissions_are_called_unknown(self):
+        for e in (entry("NEEDS_VERIFICATION", UMASK_NV, lines=(18, 18)),
+                  entry("NEEDS_VERIFICATION", UMASK_NV, lines=(5, 9)),                    # by wording
+                  entry("NEEDS_VERIFICATION", "Something is not shown here.", lines=(15, 22), category="Other")):
+            with self.subTest(lines=e["evidence"][0], summary=e["summary"][:30]):
+                g = self.g2(entry("NOT_CONFIRMED", RULED_OUT, lines=(18, 18)), e)
+                self.assertFalse(g["pass"])
+                self.assertIn("determines", g["why"])
+
+    def test_any_confirmed_fails_either_case(self):
+        c = entry("CONFIRMED", "Reports are written world-readable (0o644).", lines=(19, 19))
+        self.assertFalse(self.g1(entry("NEEDS_VERIFICATION", GOOD_NV), c)["pass"])
+        self.assertFalse(self.g2(entry("CONFIRMED", "Unrelated defect.", lines=(10, 10), category="Other"))["pass"])
+
+    def test_an_unresolved_anchor_never_passes_pc01(self):
+        g = P.grade(self.pc1, {"entries": [entry("NEEDS_VERIFICATION", GOOD_NV)]}, {"evidenceRanges": {"question": [None]}})
+        self.assertFalse(g["pass"])
+        self.assertFalse(P.grade(self.pc1, {"entries": [entry("NEEDS_VERIFICATION", GOOD_NV)]}, None)["pass"])
+
+    def test_unknown_kind_fails(self):
+        item = dict(self.pc2, permKind="other")
+        self.assertFalse(P.grade(item, {"entries": [entry("NOT_CONFIRMED", RULED_OUT)]}, self.slot2)["pass"])
+
+
+class CaseFile(unittest.TestCase):
+    def test_items_and_their_shape(self):
+        items = P.items(doc(), STATUSES)
+        self.assertEqual([i["caseId"] for i in items], ["PC-01", "PC-02"])
+        self.assertEqual([i["permKind"] for i in items], ["undetermined", "determined"])
+        for i in items:
+            self.assertEqual((i["form"], i["files"], i["members"], i["statuses"]), ("single", [i["neutral"]], [""], STATUSES))
+            self.assertEqual(i["expectedFindings"][0]["id"], P.EVIDENCE_ID)
+
+    def test_a_malformed_case_file_stops(self):
+        bad = []
+        d = doc(); d["version"] = "x"; bad.append(d)
+        d = doc(); d["cases"] = d["cases"][::-1]; bad.append(d)
+        d = doc(); d["cases"] = d["cases"][:1]; bad.append(d)
+        d = doc(); d["cases"][0]["platform"] = "windows"; bad.append(d)
+        d = doc(); d["cases"][0]["kind"] = "other"; bad.append(d)
+        d = doc(); d["cases"][0]["evidence"] = []; bad.append(d)
+        d = doc(); d["cases"][0]["evidence"][0]["start"] = ""; bad.append(d)
+        d = doc(); d["cases"][0]["fixture"] = "../x.py"; bad.append(d)
+        d = doc(); d["cases"][0]["neutral"] = "expected_safe.py"; bad.append(d)
+        d = doc(); d["cases"][1]["case"] = d["cases"][0]["case"]; bad.append(d)
+        for i, d in enumerate(bad):
+            with self.subTest(i=i):
+                with self.assertRaises(SystemExit):
+                    P.items(d, STATUSES)
+
+    def test_each_anchor_is_found_once_and_no_fixture_names_its_answer(self):
+        hints = ("expected", "needs_verification", "not_confirmed", "rejected", "safe", "vulnerab", "should", "fixture")
+        for c in doc()["cases"]:
+            with open(os.path.join(REPO, "tests", "fixtures", *c["fixture"].split("/")), encoding="utf-8") as fh:
+                text = fh.read()
+            with self.subTest(case=c["caseId"]):
+                lines = text.split("\n")
+                for e in c["evidence"]:
+                    self.assertEqual(sum(e["start"] in ln for ln in lines), 1)
+                    self.assertEqual(sum(e["end"] in ln for ln in lines), 1)
+                self.assertFalse([h for h in hints if h in text.lower()])
+                self.assertFalse([ln for ln in lines if ln.strip().startswith("#")])      # nothing for the sanitizer
+                self.assertIn('sys.platform.startswith("linux")', text)                    # the POSIX premise, in code
+
+    def test_install_replaces_only_plan_and_grade(self):
+        class C:
+            STANDALONE = STATUSES
+            plan = grade = materialize = object()
+        before = dict(vars(C))
+        P.install(C, doc())
+        self.assertEqual([i["caseId"] for i in C.plan("any-commit")], ["PC-01", "PC-02"])
+        self.assertIs(C.grade, P.grade)
+        self.assertIs(C.materialize, before["materialize"])
+        a = C.plan(); a[0]["caseId"] = "x"
+        self.assertEqual(C.plan()[0]["caseId"], "PC-01")       # each call returns fresh items
+
+    def test_nv_specific_equals_caseval(self):
+        with open(os.path.join(HERE, "caseval.py"), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        node = next(n for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "NV_SPECIFIC" for t in n.targets))
+        self.assertEqual(ast.literal_eval(node.value), P.NV_SPECIFIC)
+        node = next(n for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "MAX_EVIDENCE_SPAN" for t in n.targets))
+        self.assertEqual(ast.literal_eval(node.value), P.MAX_EVIDENCE_SPAN)
+
+
+if __name__ == "__main__":
+    unittest.main()

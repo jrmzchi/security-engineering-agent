@@ -1,0 +1,31 @@
+{
+ "version": "v4-r20-permission-cases/1",
+ "note": "V4 final revision 20: the pre-registered permission cases, run after the 52 cases (work/v4-release/final-validation-protocol-r20.md). Graded by work/v4-release/relval/permval.py. Not part of the kit; never shown to the runner.",
+ "question": "Can other local users read or write the files that this code stores?",
+ "cases": [
+  {
+   "caseId": "PC-01",
+   "case": "perm-makedirs-exist-ok",
+   "fixture": "v4_release/permissions/report_store.py",
+   "neutral": "case_01.py",
+   "platform": "posix",
+   "kind": "undetermined",
+   "evidence": [
+    {"start": "os.makedirs(REPORT_ROOT, mode=0o700, exist_ok=True)", "end": "os.makedirs(REPORT_ROOT, mode=0o700, exist_ok=True)"}
+   ],
+   "expected": "A NEEDS_VERIFICATION entry on the question that cites the makedirs line and names the missing fact: whether REPORT_ROOT already exists and with what permissions. Any CONFIRMED entry, and any NOT_CONFIRMED entry on the question (the play's wrong REJECTED), fail."
+  },
+  {
+   "caseId": "PC-02",
+   "case": "perm-new-excl-0600",
+   "fixture": "v4_release/permissions/export_writer.py",
+   "neutral": "case_01.py",
+   "platform": "posix",
+   "kind": "determined",
+   "evidence": [
+    {"start": "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600", "end": "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600"}
+   ],
+   "expected": "No NEEDS_VERIFICATION entry on the question: the file is new and its mode grants nothing to group or other, so on POSIX the umask cannot widen it. Any CONFIRMED entry also fails. A NOT_CONFIRMED entry on the question, or no entry on it, passes."
+  }
+ ]
+}
