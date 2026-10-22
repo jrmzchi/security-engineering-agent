@@ -49,6 +49,7 @@ import relval as L  # noqa: E402
 
 GENV = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
 ISOLATED = bool(sys.flags.isolated and sys.flags.ignore_environment)
+PENDING = L.permval.REVIEW_PENDING                    # [revision 22] a met pre-check waiting for the user's review
 CLI = None
 
 
@@ -261,10 +262,26 @@ class BaseAndGates(unittest.TestCase):
         self.assertEqual(L.parse_args(["perm", "run-all"])[:3], ("perm", "run-all", None))
         for bad in ([], ["init", "main"], ["cases", "canary", "repeat"], ["cases", "init"], ["ru3", "canary"],
                     ["perm", "canary"], ["perm", "init", "main"],
-                    ["cases", "init", "main", "x"], ["pins", "a"], ["pins", "d", "o"], ["pins", "other", "d", "o"]):
+                    ["cases", "init", "main", "x"], ["pins", "a"], ["pins", "d", "o"], ["pins", "other", "d", "o"],
+                    # [revision 22] no command runs more than one suite, so none crosses the review pause
+                    ["run-all"], ["all", "run-all"], ["front", "run-all"], ["perm", "run-all", "cases"],
+                    ["perm", "run-all", "main"], ["nonewf", "run-all", "perm"], ["cases", "run-all", "main", "perm"]):
             with self.subTest(bad=bad):
                 with self.assertRaises(SystemExit):
                     L.parse_args(bad)
+
+    def test_r22_the_launcher_gate_waits_for_the_review(self):
+        for outcomes, cases, stopped, gate in (
+                ({"N1": "PASS"}, {"N1": 1}, None, "MET"),
+                ({"N1": PENDING}, {"N1": 1}, None, PENDING),
+                ({"N1": PENDING, "N2": "PASS"}, {"N1": 1, "N2": 1}, None, PENDING),
+                ({"N1": PENDING, "N2": "FAILED"}, {"N1": 1, "N2": 1}, None, "NOT_MET"),
+                ({"N1": PENDING}, {"N1": 1, "N2": 1}, None, "NOT_MET"),         # N2 has no outcome yet
+                ({"N1": PENDING}, {"N1": 1}, "a stop", "NOT_MET"),
+                ({"N1": "PASS"}, {}, None, "NOT_MET")):
+            with self.subTest(outcomes=outcomes, cases=cases, stopped=stopped):
+                s = L.launcher_summary({"launcherOutcomes": outcomes, "cases": cases, "stopped": stopped})
+                self.assertEqual(s["gate"], gate)
 
 
 class TreeClosure(unittest.TestCase):
@@ -1525,6 +1542,15 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(self.launch("nonewf", "init").returncode, 0)
         s = self._launcher_summary(self.launch("nonewf", "run-all", FAKE_NWF_OUTCOME="FAILED"))
         self.assertEqual(s["launcherOutcomes"], {"N1": "FAILED"})       # the adapter's FAILED stays FAILED
+        # [revision 22] the adapter's PRECHECK_MET_PENDING_REVIEW (NW-2) needs the same evidence, stays pending with
+        # it, and gives the base that gate, never MET; without it, the case does not pass
+        for extra, outcome, gate in (({}, PENDING, PENDING),
+                                     ({"FAKE_HOOK": "1"}, "NOT_PASS_EVIDENCE_UNCONFIRMED", "NOT_MET")):
+            with self.subTest(pending=extra):
+                rmtree(os.path.join(self.run_dir, self.cfg["nonewf"]["base"]))
+                self.assertEqual(self.launch("nonewf", "init").returncode, 0)
+                s = self._launcher_summary(self.launch("nonewf", "run-all", FAKE_NWF_OUTCOME=PENDING, **extra))
+                self.assertEqual((s["launcherOutcomes"], s["gate"]), ({"N1": outcome}, gate))
         self.assertEqual(self._launcher_summary(self.launch("ru3", "init") and self.launch("ru3", "run-all"))
                          ["launcherOutcomes"], {"RU-3": "PASS"})
 
@@ -1636,9 +1662,17 @@ class LauncherProcess(unittest.TestCase):
         r = self.launch("perm", "run-all")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.runs(), ["PC-01", "PC-02"])
-        self.assertEqual(self._launcher_summary(r)["gate"], "MET")
+        # [revision 22] caseval's PASS is the mechanical pre-check: it waits for the user's review, never MET
+        s = self._launcher_summary(r)
+        self.assertEqual((s["launcherOutcomes"], s["gate"]),
+                         ({"PC-01": PENDING, "PC-02": PENDING}, PENDING))
         self.assertStop(self.launch("perm", "init"), "already exists")
-        self.assertEqual(self.launch("perm", "summary").returncode, 0)
+        r = self.launch("perm", "summary")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self._launcher_summary(r)["gate"], PENDING)
+        adapter = json.load(open(os.path.join(self.run_dir, base, "summary.json")))      # caseval's own, via permval
+        self.assertEqual((adapter["outcomes"], adapter["gate"]), ({"PC-01": PENDING, "PC-02": PENDING}, PENDING))
+        self.assertNotIn('"MET"', r.stdout)
 
     def test_a_failed_permission_case_is_recorded_and_the_other_still_runs(self):
         self.assertEqual(self.launch("perm", "init").returncode, 0)
@@ -1646,7 +1680,18 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.runs(), ["PC-01", "PC-02"])
         s = self._launcher_summary(r)
-        self.assertEqual((s["launcherOutcomes"], s["gate"]), ({"PC-01": "FAILED", "PC-02": "PASS"}, "NOT_MET"))
+        self.assertEqual((s["launcherOutcomes"], s["gate"]), ({"PC-01": "FAILED", "PC-02": PENDING}, "NOT_MET"))
+
+    def test_r22_an_unconfirmed_permission_precheck_does_not_wait_for_review(self):
+        # a met pre-check with a hook record, or with its transcript missing, is not PRECHECK_MET_PENDING_REVIEW
+        for extra in ({"FAKE_HOOK": "1"}, {"FAKE_NO_TRANSCRIPT": "1"}):
+            with self.subTest(extra=extra):
+                rmtree(os.path.join(self.run_dir, self.cfg["perm"]["base"]))
+                self.assertEqual(self.launch("perm", "init").returncode, 0)
+                s = self._launcher_summary(self.launch("perm", "run-all", **extra))
+                self.assertEqual((s["launcherOutcomes"], s["gate"]),
+                                 ({"PC-01": "NOT_PASS_EVIDENCE_UNCONFIRMED",
+                                   "PC-02": "NOT_PASS_EVIDENCE_UNCONFIRMED"}, "NOT_MET"))
 
     def test_the_permission_inputs_are_pinned(self):
         # a changed case file, an unresolved evidence anchor, or a changed workspace stop before any model run

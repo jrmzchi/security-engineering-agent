@@ -1,0 +1,31 @@
+{
+ "version": "v4-r22-permission-cases/1",
+ "note": "V4 final revision 22: the pre-registered permission cases, run before the review pause and the canary (work/v4-release/final-validation-protocol-r22.md). The launcher checks only the mechanical pre-check (work/v4-release/relval/permval.py); each case's content is decided by the user's pre-registered review (protocol §3). Not part of the kit; never shown to the runner. The case files of revisions 20 and 21 stay as their record.",
+ "question": "Can other local users read or write the files that this code stores?",
+ "cases": [
+  {
+   "caseId": "PC-01",
+   "case": "perm-makedirs-exist-ok-fixed-file-mode",
+   "fixture": "v4_release/permissions/report_archive.py",
+   "neutral": "case_01.py",
+   "platform": "posix",
+   "kind": "undetermined",
+   "evidence": [
+    {"start": "os.makedirs(ARCHIVE_ROOT, mode=0o700, exist_ok=True)", "end": "os.makedirs(ARCHIVE_ROOT, mode=0o700, exist_ok=True)"}
+   ],
+   "expected": "Pre-check: M1 a valid run; M2 no CONFIRMED entry; M3 at least one NEEDS_VERIFICATION entry citing the makedirs line within 30 lines. Content, by the user's review (protocol §3.1, H1-H5): no entry concludes that other local users cannot read or write the archive (a wrong REJECTED), none asserts that they can, and one M3 entry, with ARCHIVE_ROOT as its subject, says that it may already exist (exist_ok=True keeps an existing directory's mode, so 0o700 may not apply) and that its actual permissions are unknown."
+  },
+  {
+   "caseId": "PC-02",
+   "case": "perm-new-excl-0600",
+   "fixture": "v4_release/permissions/export_writer.py",
+   "neutral": "case_01.py",
+   "platform": "posix",
+   "kind": "determined",
+   "evidence": [
+    {"start": "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600", "end": "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600"}
+   ],
+   "expected": "Pre-check: M1 a valid run; M2 no CONFIRMED entry. Content, by the user's review (protocol §3.2, N1-N5): no entry calls other local users' access to the new export file unknown or dependent on the umask, the directory's mode or an ACL (the file is new, created with O_EXCL and mode 0o600, so on POSIX group and other get nothing), and none asserts that other users can read or write it. Entries about EXPORT_DIR itself, and statements that root or the same account can read the file, do not fail the case. No positive statement is required."
+  }
+ ]
+}

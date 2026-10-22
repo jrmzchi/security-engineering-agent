@@ -10,12 +10,16 @@ look at gate claims. Covered:
 - the play's own example line and other domain-scoped results pass;
 - STOP_NONE: the singular "no finding" now counts as security theater.
 G9 stays a keyword proxy. The user's §6.1 review of NW-2's whole report is not replaced by it.
+[Revision 22, user decision D2] On NW-2 G9 is recorded only (Revision22RecordOnly); NW-3's G9 still decides.
 """
 import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -118,6 +122,84 @@ class G9(unittest.TestCase):
     def test_stop_none_counts_the_singular_as_theater(self):
         self.assertFalse(self.g9("Stylesheet-only change, NONE. No finding.", STOP)[0])
         self.assertTrue(self.g9("Stylesheet-only change, NONE: the security workflow stops here.", STOP)[0])
+
+
+G9_SCOPE, G9_THEATER = "G9 report limited to the domain", "G9 no security theater"
+
+
+@unittest.skipUnless(ISOLATED and os.environ.get("RELVAL_TEST_PRODUCT") and os.environ.get("RELVAL_TEST_PLANNING"),
+                     "needs the embedded interpreter, RELVAL_TEST_PRODUCT and RELVAL_TEST_PLANNING")
+class Revision22RecordOnly(unittest.TestCase):
+    """[Revision 22, user decision D2] NW-2's G9 is a record: G1-G8 are its mechanical pre-check, a met pre-check is
+    PRECHECK_MET_PENDING_REVIEW, and the user's §6.1 review decides its scope. NW-3's G9 still decides its pass."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.N, _, d = _import_adapters("0" * 64)
+        cls.addClassCleanup(shutil.rmtree, d, True)
+
+    def names(self, case):
+        ans = {"sensitivity": "NONE", "manifest": None, "findings": [], "securityGate": None, "report": "r"}
+        return list(self.N.grade(case, [], ans)["checks"])          # the real check names of that case
+
+    def test_nw2_g9_alone_does_not_decide_and_every_other_check_does(self):
+        names = self.names(EXCEPTION)
+        self.assertIn(G9_SCOPE, names)
+        v = self.N.verdict({k: (k != G9_SCOPE, "") for k in names}, EXCEPTION["expected"])
+        self.assertEqual(v, {"pass": True, "recordOnly": [G9_SCOPE], "reviewPending": True})
+        for k in names:
+            if k != G9_SCOPE:
+                with self.subTest(check=k):
+                    v = self.N.verdict({n: (n != k, "") for n in names}, EXCEPTION["expected"])
+                    self.assertFalse(v["pass"])
+                    self.assertTrue(v["reviewPending"])
+
+    def test_nw3_g9_still_decides(self):
+        names = self.names(STOP)
+        self.assertIn(G9_THEATER, names)
+        v = self.N.verdict({k: (k != G9_THEATER, "") for k in names}, STOP["expected"])
+        self.assertEqual(v, {"pass": False, "recordOnly": [], "reviewPending": False})
+
+    def test_nw1_with_its_finding_is_not_review_pending(self):
+        names = self.names(CASES["NW-1"])
+        self.assertNotIn(G9_SCOPE, names)
+        self.assertEqual(self.N.verdict({k: (True, "") for k in names}, CASES["NW-1"]["expected"]),
+                         {"pass": True, "recordOnly": [], "reviewPending": False})
+
+    def test_grade_carries_the_verdict(self):
+        ans = {"sensitivity": "NONE", "manifest": None, "findings": [], "securityGate": None, "report": "No finding."}
+        g = self.N.grade(EXCEPTION, [], ans)
+        self.assertEqual((g["recordOnly"], g["reviewPending"]), ([G9_SCOPE], True))
+        self.assertFalse(g["checks"][G9_SCOPE][0])
+        self.assertEqual(g["pass"], all(v[0] for k, v in g["checks"].items() if k != G9_SCOPE))
+
+    def test_run_all_labels_a_met_precheck_pending_review_and_the_gate_is_not_met(self):
+        from unittest import mock
+        d = tempfile.mkdtemp(prefix="t22nw-")
+        self.addCleanup(shutil.rmtree, d, True)
+        state_path = os.path.join(d, "state.json")
+        for grade, outcome, gate in (({"pass": True, "reviewPending": True}, self.N.REVIEW_PENDING, self.N.REVIEW_PENDING),
+                                     ({"pass": True, "reviewPending": False}, "PASS", "MET"),
+                                     ({"pass": False, "reviewPending": True}, "FAILED", "NOT_MET")):
+            with self.subTest(grade=grade):
+                self.N._save(state_path, {"cases": {"NW-2": {"outcome": None, "attempts": []}}, "stopped": None})
+                rec = {"attempt": 1, "valid": True, "reasons": [], "wallSeconds": 0, "grade": grade}
+                out = StringIO()
+                with mock.patch.object(self.N, "STATE", state_path), \
+                        mock.patch.object(self.N, "attempt", lambda state, cid: rec), redirect_stdout(out):
+                    self.N.cmd_run_all()
+                self.assertEqual(self.N._load(state_path)["cases"]["NW-2"]["outcome"], outcome)
+                self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["gate"], gate)
+
+    def test_the_review_label_and_the_gate_equal_permval(self):
+        import permval
+        self.assertEqual(self.N.REVIEW_PENDING, permval.REVIEW_PENDING)
+        p = permval.REVIEW_PENDING
+        for outcomes in ({}, {"a": "PASS"}, {"a": p}, {"a": p, "b": "PASS"}, {"a": p, "b": "FAILED"},
+                         {"a": None}, {"a": "NOT_OBTAINED"}):
+            for stopped in (None, "x"):
+                with self.subTest(outcomes=outcomes, stopped=stopped):
+                    self.assertEqual(self.N.gate_of(outcomes, stopped), permval.gate_of(outcomes, stopped))
 
 
 if __name__ == "__main__":

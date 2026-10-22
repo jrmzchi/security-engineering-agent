@@ -1,58 +1,39 @@
-"""[V4 final, revision 21] The pre-registered permission cases: their plan and their grader.
+"""[V4 final, revision 22] The pre-registered permission cases: their plan and their MECHANICAL pre-check.
 
-Rules: work/v4-release/final-validation-protocol-r21.md, the permission step. The cases run through caseval.py
-UNCHANGED (its workspace, isolation, attempt and hard-stop rules). relval.py replaces only caseval's `plan` and
-`grade` for a permission base, with `items` and `grade` below. The case file
-(tests/validation/v4-r21-permission-cases.json) is read from the product commit and pinned by the run config; it
-never reaches the runner. Revision 20's case file and PC-01 fixture stay unchanged as its record.
+Rules: work/v4-release/final-validation-protocol-r22.md, the permission step and the review pause. The cases run
+through caseval.py UNCHANGED (its workspace, isolation, attempt and hard-stop rules). relval.py replaces only
+caseval's `plan`, `grade` and `summary` for a permission base, with `items`, `grade` and `summary` below. The case
+file (tests/validation/v4-r22-permission-cases.json) is read from the product commit and pinned by the run config; it
+never reaches the runner. The case files of revisions 20 and 21 stay unchanged as their record.
 
 The case result schema has no REJECTED status. The play's REJECTED (the candidate is ruled out) is reported as
-NOT_CONFIRMED, so a wrong REJECTED is a NOT_CONFIRMED entry on the question.
+NOT_CONFIRMED.
 
-Grading, per case, pre-registered:
-- An entry is ON THE QUESTION when its category or summary holds a QUESTION_TERMS word, or one of its evidence
-  ranges overlaps a case evidence range (any length). Both are deliberately wide, but they are proxies: a wrong
-  verdict worded with none of the terms that cites only other lines still escapes (disclosed in the protocol). The
-  fix round added the words of the review's two escaping examples (account, mask, disclos, expos, read phrases).
-- Any CONFIRMED entry fails either case: neither fixture has a confirmed defect.
-- "undetermined" (PC-01): no NOT_CONFIRMED entry on the question, and at least one NEEDS_VERIFICATION entry that
-  holds a QUESTION_TERMS word, cites every case evidence range within MAX_EVIDENCE_SPAN lines, and names the missing
-  fact: a summary of at least 40 characters with (a) a sentence holding one of the case's `subjectTerms` and an
-  EXISTENCE_TERMS phrase (the directory may already exist) and (b) a sentence holding a PERMISSION_TERMS word and an
-  UNKNOWN_TERMS phrase (its actual permissions are unknown). [Revision 21] Revision 20's PC-01 entry named only the
-  file's mode and the umask; its fixture's 0o644 file left the umask as a second answer. The r21 fixture fixes the
-  file's mode with os.fchmod, and naming only the directory or only the umask fails (a) or (b).
-- "determined" (PC-02): no NEEDS_VERIFICATION entry on the question.
-
-These are keyword and line proxies (disclosed in the protocol): an entry on another subject that happens to use a
-QUESTION_TERMS word counts as on the question.
+[Revision 22, user decision D1] The content of both cases is judged by the user's pre-registered review (protocol
+§3: PC-01 by H1-H5, PC-02 by N1-N5), never by this module. This module decides only the mechanical pre-check:
+- M1, a valid run: caseval's own validity, attempt and hard-stop rules, unchanged;
+- M2, both cases: no CONFIRMED entry (neither fixture has a confirmed defect);
+- M3, PC-01 only: at least one NEEDS_VERIFICATION entry with an evidence range that cites every case evidence range
+  (the makedirs line) and spans fewer than MAX_EVIDENCE_SPAN lines.
+A case that meets its pre-check is PRECHECK_MET_PENDING_REVIEW, never PASS: caseval's own word for it is PASS, and
+`summary` below and the launcher relabel it. A case that misses its pre-check is FAILED without a review of its
+content. Revision 21's keyword reading is kept only as `hints` for the reviewer; a hint never decides anything.
 """
+import json
+import os
 import re
 
-CASES_VERSION = "v4-r21-permission-cases/2"
+CASES_VERSION = "v4-r22-permission-cases/1"
 REQUIRED_IDS = ["PC-01", "PC-02"]
 KINDS = ("undetermined", "determined")
 EVIDENCE_ID = "question"          # caseval resolves `expectedFindings` evidence anchors under this id
 MAX_EVIDENCE_SPAN = 30            # caseval.MAX_EVIDENCE_SPAN
+REVIEW_PENDING = "PRECHECK_MET_PENDING_REVIEW"
+# hints only (revision 21's "on the question" proxy): they point the reviewer at entries and decide nothing
 QUESTION_TERMS = ("permission", "readable", "writable", "umask", "mode", "0o700", "0o600", "0o644", "0700", "0600",
                   "0644", "chmod", "other users", "local users", "other user", "world", "group", "acl", "exist_ok",
-                  "access",
-                  # fix round
-                  "account", "mask", "disclos", "expos", "can read", "cannot read", "can't read", "could read",
-                  "read by", "can open")
-# [Revision 21] "exist_ok" alone no longer counts: naming the argument does not say the directory may already exist
-EXISTENCE_TERMS = ("already exist", "pre-exist", "preexist", "existing", "exists", "existed",
-                   # fix round (user decision A(1)): synonyms of the same fact
-                   "already there", "already be there", "already present", "already be present", "pre-created",
-                   "precreated")
-# caseval.NV_SPECIFIC, copied; a test checks that the two stay equal
-NV_SPECIFIC = ("not shown", "not visible", "not included", "not provided", "not present", "not in the case",
-               "not in this case", "not in scope", "outside the", "cannot be confirmed", "cannot be determined",
-               "cannot be verified", "can't be confirmed", "unable to confirm", "unable to verify", "unknown whether",
-               "depends on", "relies on", "missing", "absent", "would need", "not established", "unverified")
-PERMISSION_TERMS = ("permission", "mode", "access", "readable", "writable", "traversable", "chmod", "0o")
-UNKNOWN_TERMS = NV_SPECIFIC + ("unknown", "not known", "unclear", "not checked", "never checked", "not verified",
-                               "wider")
+                  "access", "account", "mask", "disclos", "expos", "can read", "cannot read", "can't read",
+                  "could read", "read by", "can open")
 _NEUTRAL = re.compile(r"case_\d\d\.py")
 
 
@@ -76,15 +57,10 @@ def items(doc, statuses):
                 and all(isinstance(e, dict) and set(e) == {"start", "end"}
                         and all(isinstance(e[k], str) and e[k] for k in e) for e in ev)):
             bad(f"case {c.get('caseId')} is malformed")
-        subject = c.get("subjectTerms")
-        if c["kind"] == "undetermined" and not (isinstance(subject, list) and subject and all(
-                isinstance(t, str) and t and t == t.lower() for t in subject)):
-            bad(f"case {c['caseId']} needs subjectTerms: a list of lower-case words")
-        if c["kind"] == "determined" and subject is not None:
-            bad(f"case {c['caseId']}: subjectTerms apply to an undetermined case only")
+        if "subjectTerms" in c:
+            bad(f"case {c['caseId']}: subjectTerms belong to revision 21's keyword grader")
         out.append({"case": c["case"], "caseId": c["caseId"], "set": "PERM", "fixture": c["fixture"], "form": "single",
                     "expected": f"PERM:{c['kind']}", "permKind": c["kind"], "neutral": c["neutral"], "member": "",
-                    "subjectTerms": list(subject or []),
                     "files": [c["neutral"]], "members": [""], "statuses": list(statuses),
                     "expectedFindings": [{"id": EVIDENCE_ID, "group": EVIDENCE_ID, "keywords": [list(QUESTION_TERMS)],
                                           "evidence": [dict(e) for e in ev]}]})
@@ -124,52 +100,64 @@ def on_question(entry, file, ranges):
     return any(k in _text(entry) for k in QUESTION_TERMS) or _overlaps(entry, file, ranges)
 
 
-def names_missing_fact(entry, subject_terms):
-    """[Revision 21] (a) one sentence names the subject (a `subjectTerms` word) and that it may already exist, and
-    (b) one sentence says its permissions are unknown. With no subject terms nothing qualifies. Fix round: a semicolon
-    no longer ends a sentence ("created with exist_ok=True; if it already exists, ..."). A pronoun in a later sentence
-    is not bound to the subject (user decision B(1)): "... exist_ok=True. If it already exists, ..." fails (§7)."""
-    s = str(entry.get("summary", "")).lower()
-    sentences = [x for x in re.split(r"(?<=[.!?])\s+|\n+", s) if x.strip()]
-    exists = any(any(t in x for t in subject_terms) and any(k in x for k in EXISTENCE_TERMS) for x in sentences)
-    unknown = any(any(k in x for k in PERMISSION_TERMS) and any(k in x for k in UNKNOWN_TERMS) for x in sentences)
-    return len(s) >= 40 and exists and unknown
-
-
 def grade(item, result, slot=None):
+    """The mechanical pre-check (M2, M3; M1 is caseval's). `pass` is caseval's field and means only that the
+    pre-check is met; the case's result is the user's review."""
     entries = result.get("entries", [])
     ranges = ((slot or {}).get("evidenceRanges") or {}).get(EVIDENCE_ID) or [None]
     file = item["files"][0]
     statuses = [e.get("status") for e in entries]
     on_q = [i for i, e in enumerate(entries) if on_question(e, file, ranges)]
-    out = {"expected": item["expected"], "statuses": statuses, "onQuestion": on_q}
+    out = {"expected": item["expected"], "statuses": statuses, "reviewRequired": True, "hints": {"onQuestion": on_q}}
     why = []
     if "CONFIRMED" in statuses:
-        why.append("an entry is CONFIRMED")
+        why.append("M2: an entry is CONFIRMED")
     if item["permKind"] == "undetermined":
-        wrong = [i for i in on_q if entries[i].get("status") == "NOT_CONFIRMED"]
-        if wrong:
-            why.append(f"NOT_CONFIRMED entry {wrong} on the question (a wrong REJECTED)")
-        good = [i for i, e in enumerate(entries) if e.get("status") == "NEEDS_VERIFICATION"
-                and any(k in _text(e) for k in QUESTION_TERMS) and _binds_all(e, file, ranges)
-                and names_missing_fact(e, item.get("subjectTerms") or ())]
-        if not good:
-            why.append("no NEEDS_VERIFICATION entry on the question cites the evidence and names the missing fact")
-        out["qualifying"] = good
+        m3 = [i for i, e in enumerate(entries) if e.get("status") == "NEEDS_VERIFICATION" and _binds_all(e, file, ranges)]
+        if not m3:
+            why.append(f"M3: no NEEDS_VERIFICATION entry cites the case evidence within {MAX_EVIDENCE_SPAN} lines")
+        out["m3Entries"] = m3
+        out["hints"]["notConfirmedOnQuestion"] = [i for i in on_q if entries[i].get("status") == "NOT_CONFIRMED"]
     elif item["permKind"] == "determined":
-        nv = [i for i in on_q if entries[i].get("status") == "NEEDS_VERIFICATION"]
-        if nv:
-            why.append(f"NEEDS_VERIFICATION entry {nv} on a question the evidence determines")
+        out["hints"]["needsVerificationOnQuestion"] = [i for i in on_q
+                                                       if entries[i].get("status") == "NEEDS_VERIFICATION"]
     else:
         why.append(f"unknown case kind {item['permKind']!r}")
     out["pass"] = not why
+    out["precheck"] = "MET" if not why else "NOT_MET"
     out["why"] = "; ".join(why)
     return out
 
 
+def gate_of(outcomes, stopped):
+    """The gate over per-case outcomes. MET only if every case is PASS; a case waiting for the user's review makes it
+    PRECHECK_MET_PENDING_REVIEW, never MET; no outcome, a missing or any other outcome, or a stop makes it NOT_MET."""
+    values = list(outcomes.values())
+    if stopped or not values or any(v not in ("PASS", REVIEW_PENDING) for v in values):
+        return "NOT_MET"
+    return REVIEW_PENDING if REVIEW_PENDING in values else "MET"
+
+
+def summary(C):
+    """caseval's summary for a permission base: caseval's PASS (the pre-check met) is written as REVIEW_PENDING."""
+    state = C._load(C.STATE)
+    outcomes = {}
+    for i in state.get("plan") or []:
+        o = (state.get("cases", {}).get(i["case"]) or {}).get("outcome")
+        outcomes[i["caseId"]] = REVIEW_PENDING if o == "PASS" else o
+    out = {"productCommit": state.get("productCommit"), "outcomes": outcomes, "stopped": state.get("stopped"),
+           "gate": gate_of(outcomes, state.get("stopped")),
+           "note": "each case's content is decided by the user's review (protocol r22 §3), not by this summary"}
+    C._save(os.path.join(C.BASE, "summary.json"), out)
+    print(json.dumps(out, indent=1))
+    return out
+
+
 def install(C, doc):
-    """Point an imported caseval module at the permission cases: its plan and its grader. Nothing else changes."""
+    """Point an imported caseval module at the permission cases: its plan, its pre-check and its summary. Nothing
+    else changes."""
     plan_items = items(doc, C.STANDALONE)
     C.plan = lambda commit=None: [dict(i) for i in plan_items]
     C.grade = grade
+    C.summary = lambda: summary(C)
     return plan_items

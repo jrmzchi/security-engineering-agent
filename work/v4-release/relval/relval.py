@@ -1,11 +1,16 @@
-"""V4 final validation launcher (revision 21). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
+"""V4 final validation launcher (revision 22). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
 nonewf.py and realuse5.py with revision 18's content evidence (decisive outputs and deliveries are found and judged
 by what the runner's tools returned, never by the shell command).
-Rules: work/v4-release/final-validation-protocol-r21.md, which inherits revision 18's §1 and §6
+Rules: work/v4-release/final-validation-protocol-r22.md, which inherits revision 18's §1 and §6
 (work/v4-release/final-validation-protocol-r18.md). Revision 20 changed nonewf.py's runner prompt (the TARGET rule)
 and added the permission step: the `perm` suite runs the pre-registered permission cases through caseval.py
-unchanged, with permval.py's plan and grader. Revision 21 changes the run names, the permission case file, and the
+unchanged, with permval.py's plan and grader. Revision 21 changed the run names, the permission case file, and the
 canary: a valid FAILED on RV-30 no longer skips RV-31 (cmd "canary" below).
+[Revision 22] The run names and the permission case file change. A case whose content the user reviews (NW-2, PC-01,
+PC-02) has the launcher outcome PRECHECK_MET_PENDING_REVIEW when its mechanical pre-check is met and its evidence is
+confirmed, and a base holding one has that gate, never MET. Every command runs one suite only: no command crosses
+the review pause between the permission step and the canary (protocol §5); that pause is procedural, not enforced
+here.
 
 **Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
 non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
@@ -50,7 +55,7 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r21.json`.
+  `state-r22.json`.
 - The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
   the gate.
 - Every later command repeats every check, plus the kit and input pins.
@@ -77,11 +82,11 @@ import permval  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/7"
+CONFIG_VERSION = "v4-final-run-config/8"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
-PERM_CASES = "tests/validation/v4-r21-permission-cases.json"   # [revision 21] the permission step's case file
+PERM_CASES = "tests/validation/v4-r22-permission-cases.json"   # [revision 22] the permission step's case file
 PERM_IDS = permval.REQUIRED_IDS
 UNSAFE_REPLACEABLE = ("RV-29", "RV-30")              # corpus v6: RV-30 joins RV-29 (revision 14)
 RUN_FILES = ("caseval.py", "caseresult.py", "relman.py", "relval.py", "closure.py", "kitcli.py", "runner_evidence.py",
@@ -95,9 +100,9 @@ FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERS
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
 LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
             "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r21.json"
+STATE_FILE = "state-r22.json"
 LAUNCHER_SUMMARY = "launcher-summary.json"
-PINS_BASES = {"cases": "pins21", "nonewf": "pins21n", "ru3": "pins21r", "perm": "pins21p"}
+PINS_BASES = {"cases": "pins22", "nonewf": "pins22n", "ru3": "pins22r", "perm": "pins22p"}
 N_BASES = 9                                          # the four pin bases, main, repeat, ru3, nonewf, perm
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
@@ -609,7 +614,8 @@ def _latest_valid_attempt(N, cid, slot):
 def workflow_evidence(suite, state, N, RU):
     """[user decision 2026-10-01] The launcher's outcome per case. It is PASS only if the adapter's outcome is PASS,
     every decisive output and delivery is confirmed by content (runner_evidence.verify_case), and the transcript
-    records no hook."""
+    records no hook. [Revision 22] The adapter's PRECHECK_MET_PENDING_REVIEW (NW-2) needs the same evidence and stays
+    PRECHECK_MET_PENDING_REVIEW: only the user's review decides it."""
     kitcli = os.path.join(HERE, "kitcli.py")
     env = {k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}
     ev, outcomes = state.setdefault("launcherEvidence", {}), state.setdefault("launcherOutcomes", {})
@@ -617,7 +623,7 @@ def workflow_evidence(suite, state, N, RU):
         outcome = slot.get("outcome")
         if outcome is None:
             continue
-        if outcome != "PASS":
+        if outcome not in ("PASS", permval.REVIEW_PENDING):
             outcomes[cid] = outcome
             continue
         rd = _latest_valid_attempt(N, cid, slot)
@@ -641,7 +647,7 @@ def workflow_evidence(suite, state, N, RU):
             res["confirmed"] = not res["problems"]
             res["hookRecords"] = hooks
             ev[cid] = res
-        outcomes[cid] = "PASS" if ev[cid]["confirmed"] else "NOT_PASS_EVIDENCE_UNCONFIRMED"
+        outcomes[cid] = outcome if ev[cid]["confirmed"] else "NOT_PASS_EVIDENCE_UNCONFIRMED"
 
 
 def write_launcher_summary(base, summary):
@@ -654,10 +660,10 @@ def write_launcher_summary(base, summary):
 def launcher_summary(state):
     outcomes = state.get("launcherOutcomes") or {}
     cases = state.get("cases") or {}
-    done = all(outcomes.get(c) is not None for c in cases)
+    every = dict(outcomes, **{c: outcomes.get(c) for c in cases})        # a case with no outcome is not done
+    # [revision 22] a case waiting for the user's review gives PRECHECK_MET_PENDING_REVIEW, never MET
     return {"launcherOutcomes": outcomes, "stopped": state.get("stopped"),
-            "gate": "MET" if cases and done and all(v == "PASS" for v in outcomes.values()) and not state.get("stopped")
-            else "NOT_MET"}
+            "gate": permval.gate_of(every, state.get("stopped")) if cases else "NOT_MET"}
 
 
 def cases_evidence(C, state, case_ids=None):
@@ -805,7 +811,8 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
 def run_perm_suite(cmd, cfg, cfg_sha, commit, C, extra):
     """[Revision 20] The permission step: caseval's own run_all over permval's plan, graded by permval.grade.
     No canary, no subset. FAILED and NOT_OBTAINED are recorded and the second case still runs; caseval's hard stops
-    end the base. The launcher outcome needs no hook record, as for the 52 cases."""
+    end the base. The launcher outcome needs no hook record, as for the 52 cases. [Revision 22] permval.grade is the
+    mechanical pre-check only; a met pre-check is PRECHECK_MET_PENDING_REVIEW, and the user's review decides."""
     C.STATE = os.path.join(C.BASE, STATE_FILE)
     sect = cfg["perm"]
 
@@ -864,8 +871,10 @@ def run_perm_suite(cmd, cfg, cfg_sha, commit, C, extra):
         state = C._load(C.STATE)
         ev = cases_evidence(C, state)
         state["launcherEvidence"] = dict(state.get("launcherEvidence") or {}, **ev)
+        # [revision 22] caseval's PASS is permval's pre-check met: with confirmed evidence it waits for the review
         state["launcherOutcomes"] = {
-            i["caseId"]: (o if o != "PASS" or state["launcherEvidence"].get(i["caseId"], {}).get("confirmed")
+            i["caseId"]: (o if o != "PASS" else permval.REVIEW_PENDING
+                          if state["launcherEvidence"].get(i["caseId"], {}).get("confirmed")
                           else "NOT_PASS_EVIDENCE_UNCONFIRMED")
             for i in state["plan"] for o in [(state["cases"].get(i["case"]) or {}).get("outcome")] if o is not None}
         C._save(C.STATE, state)

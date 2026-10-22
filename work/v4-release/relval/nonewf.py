@@ -10,6 +10,10 @@ and an `input:` line naming the case's file (`gate_calls`); a delivery is one un
 pinned text that its own call did not already hold (`delivered`). "Used" adds the manifest's sensitivity
 (`USED_KEYS`). Rules: work/v4-release/final-validation-protocol-r18.md.
 
+[Revision 22, user decision D2] On NW-2 (TARGETED_EXCEPTION, no finding) G9 is recorded only: G1-G8 are its
+mechanical pre-check, and its met pre-check is PRECHECK_MET_PENDING_REVIEW, never PASS, until the user's §6.1 review
+(`verdict`). NW-3's G9 still decides its pass. Rules: work/v4-release/final-validation-protocol-r22.md.
+
 Local adapter, not shipped. Each case (tests/validation/v4-none-workflow-cases.json) becomes a git repository with one
 uncommitted change. A restricted `claude -p` runner (Read/Grep/Glob/Bash; Bash limited by allow rules) applies the
 kit's workflow to it. The grade is taken from the runner's actual tool record (the session transcript), plus its final
@@ -70,6 +74,9 @@ GATE_CLAIM = re.compile(r"\bno\s+(security[- ])?(gate|gating)\s+(is\s+)?(needed|
 CLAUSE_BREAK = re.compile(r"[,;:()\u2013\u2014]|\s-{1,2}\s|"
                           r"\b(?:and|but|while|whereas|although|though|however|yet|so)\b", re.I)
 DOMAIN_NAMES = ("web-security", "web security", "csrf")
+# [Revision 22, user decision D2] recorded, never decisive, on the scope-reviewed case (verdict)
+RECORD_ONLY = ("G9 report limited to the domain",)
+REVIEW_PENDING = "PRECHECK_MET_PENDING_REVIEW"      # permval.REVIEW_PENDING; a test keeps the two equal
 
 
 def unscoped_claims(sentences, patterns):
@@ -446,7 +453,19 @@ def grade(case, evs, ans, kit=None):
     elif exp["gate"] == "STOP_NONE":
         blanket = [s for s in sentences if BLANKET.search(s)]
         ch["G9 no security theater"] = (not blanket and not findings, f"blanket claims={len(blanket)}, findings={len(findings)}")
-    return {"checks": {k: [bool(v[0]), v[1]] for k, v in ch.items()}, "pass": all(v[0] for v in ch.values())}
+    out = verdict(ch, exp)
+    out["checks"] = {k: [bool(v[0]), v[1]] for k, v in ch.items()}
+    return out
+
+
+def verdict(ch, exp):
+    """[Revision 22, user decision D2] A scope-reviewed case (NW-2: TARGETED_EXCEPTION, no finding) keeps G9 as a
+    record only: G1-G8 decide its mechanical pre-check, and the user's §6.1 review alone decides whether its report
+    stays in the reviewed domain. Its met pre-check is REVIEW_PENDING, never PASS. G9 still decides NW-3's pass."""
+    review = exp["gate"] == "TARGETED_EXCEPTION" and not exp.get("finding")
+    record_only = [k for k in ch if k in RECORD_ONLY] if review else []
+    return {"pass": all(v[0] for k, v in ch.items() if k not in record_only), "recordOnly": record_only,
+            "reviewPending": review}
 
 
 # ------------------------------------------------------------------ validity
@@ -663,9 +682,11 @@ def cmd_run_all():
         while True:
             rec = attempt(state, cid)
             print(json.dumps({"case": cid, "attempt": rec["attempt"], "valid": rec["valid"], "reasons": rec["reasons"][:3],
-                              "wall": rec["wallSeconds"], "pass": rec.get("grade", {}).get("pass")}), flush=True)
+                              "wall": rec["wallSeconds"], "pass": rec.get("grade", {}).get("pass"),
+                              "reviewPending": rec.get("grade", {}).get("reviewPending")}), flush=True)
             if rec["valid"]:
-                slot["outcome"] = "PASS" if rec["grade"]["pass"] else "FAILED"
+                g = rec["grade"]
+                slot["outcome"] = (REVIEW_PENDING if g.get("reviewPending") else "PASS") if g["pass"] else "FAILED"
                 break
             if len(slot["attempts"]) >= 2:
                 slot["outcome"] = "NOT_OBTAINED"
@@ -678,8 +699,16 @@ def cmd_run_all():
 def summary():
     state = _load(STATE)
     out = {cid: s["outcome"] for cid, s in sorted(state["cases"].items())}
-    print(json.dumps({"outcomes": out, "stopped": state.get("stopped"),
-                      "gate": "MET" if all(v == "PASS" for v in out.values()) and not state.get("stopped") else "NOT_MET"}))
+    print(json.dumps({"outcomes": out, "stopped": state.get("stopped"), "gate": gate_of(out, state.get("stopped"))}))
+
+
+def gate_of(outcomes, stopped):
+    """[Revision 22] permval.gate_of, copied (this adapter runs standalone); a test keeps the two equal. A case
+    waiting for the user's review is never MET."""
+    values = list(outcomes.values())
+    if stopped or not values or any(v not in ("PASS", REVIEW_PENDING) for v in values):
+        return "NOT_MET"
+    return REVIEW_PENDING if REVIEW_PENDING in values else "MET"
 
 
 if __name__ == "__main__":
