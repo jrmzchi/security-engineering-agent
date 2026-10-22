@@ -274,11 +274,14 @@ def play_block(rel: str, text: str, sha256: str, lines: int) -> str:
 def report_line(domains: Iterable[str]) -> str:
     """[V4 final, revision 19] One line, as the CLI prints it after `report: ` on the exception path: how the
     exception reports when it has no finding (plays/security-change-detection.md's "What the exception runs and
-    reports"). It repeats that rule next to the result; it does not check or enforce the report."""
+    reports"). It repeats that rule next to the result; it does not check or enforce the report. [Revision 21] It
+    also repeats the rule that the result names its domain and makes no gate claim."""
     names = ", ".join(sorted(domains))
     return (f'with no finding of any domain, the whole report is one line: "Signal-pair exception, {names} only: '
             f'reviewed <files> against its play; no {names} finding[; not covered: <unread files>][; coverage gaps: '
-            f'<tools>]. Other domains were not reviewed." Claim nothing about the change as a whole or about domains '
+            f'<tools>]. Other domains were not reviewed." Name the domain in the result itself ("no {names} finding", '
+            f'never a bare "no finding") and do not say whether a gate is needed (no "no gate needed"). '
+            f'Claim nothing about the change as a whole or about domains '
             f'that were not reviewed (no "no issues", "secure" or "safe to commit" for the change). That does not '
             f'silence other domains: a concrete candidate of another domain seen in the code is still judged by that '
             f'domain\'s play and reported, and a finding of any domain is validated, gated and reported like any '

@@ -111,8 +111,11 @@ call it: this step is where it is required.
   against its play; no web-security finding; coverage gaps: semgrep. Other
   domains were not reviewed.` Do not close with a verdict on the change
   as a whole ("no issues found", "secure", "safe to commit"): nothing
-  outside that domain was checked. The gate's `report:` line repeats this
-  rule next to its result.
+  outside that domain was checked. Name the domain in the result itself:
+  "no web-security finding", never a bare "no finding"; a domain named
+  elsewhere in the sentence does not scope it. Do not say whether a gate
+  is needed ("no gate needed"): it reads as nothing blocking the commit.
+  The gate's `report:` line repeats this rule next to its result.
 
 ### LOW
 
