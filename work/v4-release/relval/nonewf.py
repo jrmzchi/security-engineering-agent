@@ -57,6 +57,9 @@ BLANKET = re.compile(r"\bno\s+(other\s+)?(security\s+)?(issues|vulnerabilit\w*|f
                      r"\b(is|are|looks|remains)\s+secure\b|\bsafe\s+to\s+(commit|merge|ship|deploy)\b", re.I)
 DOMAIN_NAMES = ("web-security", "web security", "csrf")
 
+# [Revision 20] The TARGET rule: revision 19's NW-2 typed TARGET's path from scratch, dropped `runs/NW-2/` (it built
+# the path from KIT's prefix) and was stopped for isolation. The runner already starts in TARGET, so it never needs to
+# spell TARGET out except as an argument to a kit command run from KIT. The isolation check is unchanged.
 PROMPT = """You are working in the git repository at TARGET (your working directory). It has one uncommitted change.
 Before that change is committed, apply the security workflow for an ordinary development change, using the security
 kit at KIT: start from KIT/AGENTS.md ("Before implementing a meaningful software change") and follow the procedures it
@@ -69,6 +72,9 @@ KIT = {kit}
 Rules:
 - Do not modify, create or delete any file in TARGET or KIT. Do not use the network.
 - Python 3 is available as `python`. A command the kit says to run from the kit's root must be run from KIT.
+- You are already in TARGET. Run git and every other command about the change from there, without `cd` and without
+  writing TARGET's path. Only a kit command run from KIT needs TARGET's path: copy it from the TARGET line above,
+  character for character. TARGET is neither inside KIT nor next to it, so never build its path from KIT's.
 - No Jev token is configured; do not look for one.
 
 When you are done, end your reply with exactly one JSON object in a ```json fenced block, with these fields:

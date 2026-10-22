@@ -190,22 +190,64 @@ the outcome needs that the scope cannot establish makes it
 NEEDS_VERIFICATION (`plays/finding-validation.md`, "`NEEDS_VERIFICATION`
 is the answer when a required fact ... cannot be established"):
 
+**`[V4 final, revision 20]`** First decide whether the call creates the
+path or may find it already there. A mode applies only to a path the call
+itself creates:
+
 ```text
-The scope does not determine the resulting permissions:
-    no mode given (open(...), os.makedirs(...), File.Create(...)), or a
-    mode given that the umask still narrows (os.open(p, flags, 0o666),
-    os.makedirs(d, mode=0o777), Path.mkdir(mode=...)), and no umask,
-    chmod or explicitly restricted parent directory shown
+New: the call creates the path and fails if it already exists
+    os.open(p, os.O_CREAT | os.O_EXCL | ..., mode)
+    os.mkdir(d, mode)
+    os.makedirs(d, mode=...) or Path.mkdir(mode=...) without
+        exist_ok=True: the last directory only
+    tempfile.mkstemp(), tempfile.mkdtemp()
+Existing, or not shown to be new: the call keeps the permissions the
+path already has, and gives a missing parent the default mode
+    open(p, "w"), os.open(...) without O_EXCL
+    os.makedirs(d, mode=..., exist_ok=True) and
+        Path.mkdir(mode=..., exist_ok=True): an existing d keeps its mode
+    every intermediate directory that os.makedirs or
+        Path.mkdir(parents=True) creates: it does not get `mode`
+```
+
+Then judge on evidence for the platform the code runs on:
+
+```text
+POSIX (Linux, macOS). The umask only removes bits, so a new path's mode
+is the most it can grant.
+    New path whose mode grants nothing to group or other (0o600, 0o700):
+        determined, other local users cannot read or write it
+        -> judge on that evidence (a claim that other users can read it is
+           REJECTED), unless the scope shows a later chmod that widens it
+    New path whose mode grants group or other bits (0o644, 0o666, 0o777),
+    or no mode given (open(...), os.makedirs(...)):
+        not determined: the result depends on the umask
+    Existing path, or an intermediate directory:
+        not determined: a restrictive mode in the call is not evidence,
+        because it was not applied
+    Determined also by: an os.chmod to a fixed mode, an os.umask call, a
+        systemd UMask=, a Dockerfile or service definition that sets the
+        umask, or a parent directory that is new (as above) with a mode
+        that grants nothing to group or other
+Windows. Mode bits do not control access; Python's mode sets at most the
+read-only flag. A new path inherits its parent directory's ACL, so
+os.open(p, ..., 0o600) leaves the file as open as its parent. One
+exception: in Python 3.13, os.mkdir(d, 0o700) and the last directory of
+os.makedirs(d, mode=0o700) get an ACL limited to the owner, SYSTEM and
+Administrators.
+    Evidence: the parent's ACL, an explicit ACL (icacls, DirectorySecurity,
+    SetAccessControl), File.Create or Directory.CreateDirectory with a
+    security argument, or that Python 3.13 exception
+Platform not shown: a conclusion from mode bits holds for POSIX only.
+Say "on POSIX" in the summary.
+
+Not determined
     -> NEEDS_VERIFICATION, naming the missing facts (e.g. "whether other
        local users can read the uploads depends on the service's umask
        and UPLOAD_ROOT's permissions, which are not shown"). Not CONFIRMED
        on an assumed umask, and not REJECTED because a usual umask is
-       restrictive either
-The scope determines them: an os.chmod to a fixed mode, an os.umask
-    call, a systemd UMask=, a Dockerfile or service definition that sets
-    the umask, a parent directory created or set with an explicit
-    restrictive mode
-    -> judge on that evidence
+       restrictive or because the call passes a restrictive mode to an
+       existing path
 ```
 
 ## File deletion
