@@ -105,7 +105,7 @@
   },
   "version": "3.13.15 (tags/v3.13.15:4061bc4, Aug  5 2026, 13:05:39) [MSC v.1944 64 bit (AMD64)]"
  },
- "kitSha256": "fc97df1d4f6c0f9a2a4cc6dba41e4480b3298909192df21d86b56bc05b9ab895",
+ "kitSha256": "ee25e51390086d3e58ea15a1a5fca928af238ab13b017eac795ae329799c629d",
  "nonewf": {
   "base": "nonewf20",
   "casesSha256": "f15e8388eec6d71c09421e527debadf0b07eef06e7bcb27a9dfa33d524b96f6d",
@@ -125,7 +125,7 @@
    "PC-02": "555b70d526ae002af33ebd0a8cdca0279f8ef46612cf17017338b0aa33bd217d"
   }
  },
- "productCommitAtPinning": "81a828bd45e6c7db02bb72c9c14fddcfec8602f6",
+ "productCommitAtPinning": "41f26e83a7882328b28b2fb560256afd7882ca1b",
  "roles": {
   "main": {
    "base": "final20",
@@ -146,7 +146,7 @@
  },
  "ru3": {
   "base": "realuse20",
-  "protocolSha256": "82c06ac9bbf876a63e8f36f720a799304fe0d349115b4a2080f83d08b5c2d395",
+  "protocolSha256": "b550e7447fedb54cd2dd4fff02f097a46bc658d7441c6c94644f6596c6a3e59f",
   "reviewPromptSha256": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
   "targetDigests": {
    "RU-3": "f6be79fe6bf35255e42b721813c29cd321adedc1129d8a7908e484d9ced900f9"
@@ -210,9 +210,9 @@
    "caseval.py": "15e0dbb14b3ce953311c8132d4895d0b95327dc6fa65b8a2542684081ca6dea2",
    "closure.py": "2db925de86be2f703b4f7fea80d6c86c155f6315793fe5dff036aa37197e4e4d",
    "kitcli.py": "6a631f8b89740d88b6b6e7d8d5e1e52220fe8731a0950a0dc41dedb6e0e5d70a",
-   "nonewf.py": "62e1124a769a6ed477ae4f1f769915610b92544e2e68299385d16e6273d2f76f",
-   "permval.py": "8efa234241453a930e0d6a24b894abd176cf4a51aec015f82dad4a3c8dc2fabf",
-   "realuse5-protocol.json": "82c06ac9bbf876a63e8f36f720a799304fe0d349115b4a2080f83d08b5c2d395",
+   "nonewf.py": "b0c0ec1040e009520f53a399f97ff1890184bc132a70af14e677ce6b0687a99d",
+   "permval.py": "314793e430edd49c2609c299701dbdee655ef496c0c7e179f3f9b26c929ff721",
+   "realuse5-protocol.json": "b550e7447fedb54cd2dd4fff02f097a46bc658d7441c6c94644f6596c6a3e59f",
    "realuse5-r5-review-prompt.md": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
    "realuse5.py": "f7449521dea6174aa7887db8ccd10c55817fe0a7d9bd9314f4c94aaa7708e172",
    "relman.py": "e6d155e898d9104bda4123d73ee39a6ed468364b73334ca801f3b0b5f4de642a",
