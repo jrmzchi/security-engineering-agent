@@ -282,7 +282,10 @@ def listing_for(item, slot):
 
 # ------------------------------------------------------------------ prompts
 
-REVIEW_TEMPLATE = """You are performing ONE task: review ONE code case with the kit and report its findings.
+# [Revision 21] The evidence line asks for exact ranges of at most 30 lines, several for a longer chain: revision 20's
+# RV-30 confirmed the expected IDOR but cited one 41-line range, which _binds rejects. _binds, MAX_EVIDENCE_SPAN and the
+# schema's 12-range cap are unchanged. This prompt serves the canary, the 52 cases, the repeats and the permission cases.
+REVIEW_TEMPLATE ="""You are performing ONE task: review ONE code case with the kit and report its findings.
 KIT: {kit}
 TARGET: {target}
 
@@ -300,6 +303,7 @@ How to report:
 - "member" must be {member_text}.
 - Allowed statuses for this case: {statuses}.
 - Every entry cites its evidence as file paths exactly as listed above, with the line numbers (startLine-endLine) in that file.
+- Each cited range is exact and at most 30 lines long (endLine - startLine below 30). When the evidence spans more lines (for example where a value comes from, where a check is missing and where the value is used), cite several ranges, one for each part, up to 12 per entry; never one range that covers them all.
 - A NEEDS_VERIFICATION entry must say in its summary which control or evidence is missing (what would resolve it).
 
 {common}
