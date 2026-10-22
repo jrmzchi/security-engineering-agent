@@ -31,7 +31,7 @@
 | 7 | r20 canary RV-30 FAILED | E | runner 正確 CONFIRMED 預期的 IDOR，但引用 140–180（41 行），超過 `_binds` 的 30 行上限 | 不是產品安全問題（發現本身正確）。證明：RV-30 在未放寬的 `_binds` 下 PASS（r21 的 prompt 修改，§3.2） |
 | 8 | r20 PC-01 FAILED | **P**＋fixture 公平性 | 沒有錯誤 REJECTED；但 NEEDS_VERIFICATION 只談檔案 `0o644` 與 umask，沒提 `REPORT_ROOT` 可能已存在。r20 fixture 的檔案 mode 本身就讓 umask 成為另一個合理答案 | r21 已換 fixture（`os.fchmod` 固定檔案 mode）。證明：新 fixture 上一次有效執行，依 §2 的人工判準通過 |
 | 9 | r21 NOT_READY（評分器 Major，`4d23f1f`） | **G** | 拿掉分號切句後，錯誤答案可通過 PC-01；沒有任何模型執行 | 與產品無關。關閉方式是不再以該評分器判定 PC-01（§2），不是再修一次詞表 |
-| 10 | Release-open：`exist_ok=True` 與錯誤 REJECTED（`v4-final-r19-cycle.md`） | **P** | 唯一的安全方向風險：把「可能已存在、權限未知」的目錄當成已限制 | r20 PC-01 一個樣本無錯誤 REJECTED，但也沒觸及目錄問題。證明：PC-01 依 §2 判準 H2 無錯誤 REJECTED。**是否以一個樣本關閉，由使用者決定**（§4 決策 D4） |
+| 10 | Release-open：`exist_ok=True` 與錯誤 REJECTED（`v4-final-r19-cycle.md`） | **P** | 唯一的安全方向風險：把「可能已存在、權限未知」的目錄當成已限制 | r20 PC-01 一個樣本無錯誤 REJECTED，但也沒觸及目錄問題。證明：PC-01 依 §2 判準 H1 無錯誤 REJECTED。**是否以一個樣本關閉，由使用者決定**（§4 決策 D4） |
 | 11 | Live Jev（`valid`、`rejected_key`）未執行 | S | 使用者常設限制禁止真實 API | 無法在現行限制下證明。只能從發布宣稱中排除（§4） |
 
 讀法：#3、#6、#8、#10 是值得付出模型執行成本去測的**產品行為**；#5、#7 是 runner／證據問題，已有修改等待第一次執行；#9 只需換判定方式；#1、#2 已關閉；#4 未知；#11 只能縮小宣稱。
