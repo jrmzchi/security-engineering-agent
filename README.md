@@ -128,7 +128,10 @@ network connection, or a `TYPESAFE_API_KEY`.
 **What V4 does not claim.** V4 makes no token-saving, cost or speed claim,
 and no claim that Jev improves review quality or efficiency; it has no
 demonstrated benefit, which is why it is labelled optional/experimental,
-and Evidence Reuse is not provided at all. The design documents in
+and Evidence Reuse is not provided at all. Jev has also not been exercised
+against the live TypeSafe API in the release validation: the valid-key and
+refused-key scenarios were not run, and only the paths without a live call
+(no key, the fallbacks) were tested. The design documents in
 `work/v4-planning/` describe hypotheses of that kind; they are design
 records, not release claims.
 
