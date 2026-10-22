@@ -1058,6 +1058,10 @@ def run_case(state, item):
         subprocess.run(["where", "git"], capture_output=True)
     open(LOG + ".ur", "w").write(json.dumps(list(UNSAFE_REPLACEABLE)))
     open(LOG, "a").write(item["caseId"] + "\n")
+    if os.environ.get("FAKE_HARD") == item["caseId"]:      # caseval's _stop: a hard stop inside the run
+        state["stopped"] = "ISOLATION: stand-in hard stop"
+        _save(STATE, state)
+        raise SystemExit("STOP: ISOLATION: stand-in hard stop")
     sid = "sid-" + item["caseId"]
     _save(os.path.join(BASE, "records", f"run-{item['caseId']}.caseReview.json"),
           {"runId": "run-" + item["caseId"], "caseId": item["caseId"], "sessionId": sid, "valid": True})
@@ -1343,10 +1347,36 @@ class LauncherProcess(unittest.TestCase):
         self.assertEqual(self.state(main)["launcherRuns"][2], ["run-all", "main"])
 
     def test_a_failing_canary_stops_the_base(self):
+        # [revision 21] a valid FAILED on RV-30 still runs RV-31; the canary is decided on both, then stops the base
         self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
         self.assertStop(self.launch("cases", "canary", "main", FAKE_OUTCOMES=json.dumps({"RV-30": "FAILED"})),
-                        "canary RV-30 FAILED")
+                        "canary RV-30 FAILED, RV-31 PASS")
         self.assertStop(self.launch("cases", "run-all", "main"), "already stopped")
+        self.assertEqual(self.runs(), ["RV-30", "RV-31"])
+        self.assertEqual(self.state(self.cfg["roles"]["main"]["base"])["launcherRuns"],
+                         [["canary", "RV-30", "FAILED"], ["canary", "RV-31", "PASS"]])
+
+    def test_r21_a_failing_second_canary_case_stops_the_base(self):
+        self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+        self.assertStop(self.launch("cases", "canary", "main", FAKE_OUTCOMES=json.dumps({"RV-31": "FAILED"})),
+                        "canary RV-30 PASS, RV-31 FAILED")
+        self.assertEqual(self.runs(), ["RV-30", "RV-31"])
+        self.assertStop(self.launch("cases", "run-all", "main"), "already stopped")
+
+    def test_r21_a_canary_outcome_other_than_a_valid_failed_stops_at_once(self):
+        for outcome in ("NOT_OBTAINED", "SOMETHING_ELSE"):
+            with self.subTest(outcome=outcome):
+                self.setUp()
+                self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+                self.assertStop(self.launch("cases", "canary", "main", FAKE_OUTCOMES=json.dumps({"RV-30": outcome})),
+                                f"canary RV-30 {outcome}")
+                self.assertEqual(self.runs(), ["RV-30"])
+
+    def test_r21_a_hard_stop_in_the_first_canary_run_ends_the_command(self):
+        self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+        self.assertStop(self.launch("cases", "canary", "main", FAKE_HARD="RV-30"), "ISOLATION")
+        self.assertEqual(self.runs(), ["RV-30"])
+        self.assertStop(self.launch("cases", "canary", "main"), "already stopped")
         self.assertEqual(self.runs(), ["RV-30"])
 
     def test_the_repeat_base(self):
@@ -1583,7 +1613,8 @@ class LauncherProcess(unittest.TestCase):
         st = self.state(base)
         self.assertEqual([i["caseId"] for i in st["plan"]], ["PC-01", "PC-02"])
         self.assertEqual({i["case"]: i["permKind"] for i in st["plan"]},
-                         {"perm-makedirs-exist-ok": "undetermined", "perm-new-excl-0600": "determined"})
+                         {"perm-makedirs-exist-ok-fixed-file-mode": "undetermined",     # [revision 21] PC-01
+                          "perm-new-excl-0600": "determined"})
         self.assertEqual(st["permCasesSha256"], self.cfg["perm"]["casesSha256"])
         self.assertEqual(self.runs(), [])
         r = self.launch("perm", "run-all")

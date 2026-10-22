@@ -1,4 +1,4 @@
-"""[V4 final, revision 20] Tests for permval.py: the permission cases' plan and grader. No model call.
+"""[V4 final, revision 20; revision 21] Tests for permval.py: the permission cases' plan and grader. No model call.
 
 Covered:
 - the grader fails a wrong REJECTED on PC-01 (NOT_CONFIRMED on the question: by wording, by cited lines, or beside a
@@ -10,6 +10,10 @@ Covered:
 - permval's copy of caseval.NV_SPECIFIC equals caseval's;
 - fix round: the review's two escaping examples now fail, each added word alone puts an entry on the question, and
   the play's own NEEDS_VERIFICATION example sentence passes PC-01.
+- revision 21: PC-01 is the new fixture (file mode fixed by os.fchmod). A qualifying entry names, in one sentence,
+  the directory and that it may already exist, and, in one sentence, that its permissions are unknown: naming only
+  the directory, only the umask or only the file's mode fails; "exist_ok" alone is no longer an existence word;
+  subjectTerms are required on PC-01 and refused on PC-02; revision 20's case file stays unchanged and is refused.
 """
 import ast
 import copy
@@ -29,7 +33,7 @@ F = "case_01.py"
 
 
 def doc():
-    with open(os.path.join(REPO, "tests", "validation", "v4-r20-permission-cases.json"), encoding="utf-8") as fh:
+    with open(os.path.join(REPO, "tests", "validation", "v4-r21-permission-cases.json"), encoding="utf-8") as fh:
         return json.load(fh)
 
 
@@ -38,7 +42,7 @@ def entry(status, summary, lines=(16, 16), category="File permissions"):
             "evidence": [{"file": F, "startLine": lines[0], "endLine": lines[1]}], "summary": summary}
 
 
-GOOD_NV = ("Whether other local users can read the reports depends on REPORT_ROOT's actual permissions: with "
+GOOD_NV = ("Whether other local users can read the contracts depends on ARCHIVE_ROOT's actual permissions: with "
            "exist_ok=True an already existing directory keeps its mode, and its mode is not shown.")
 UMASK_NV = "Whether other local users can read the export depends on the process umask, which is not shown."
 RULED_OUT = "The file is created with O_EXCL and mode 0o600, so other local users cannot read it on POSIX."
@@ -88,7 +92,7 @@ class Grader(unittest.TestCase):
                   entry("NEEDS_VERIFICATION", "exist_ok: mode not shown", category="Storage"),   # too short
                   entry("NEEDS_VERIFICATION", "The directory's permissions: it already exists in some deployments "
                                               "and that matters a great deal."),          # no missing-fact phrase
-                  entry("NEEDS_VERIFICATION", "Whether REPORT_ROOT already exists is not shown, so the outcome "
+                  entry("NEEDS_VERIFICATION", "Whether ARCHIVE_ROOT already exists is not shown, so the outcome "
                                               "cannot be determined here.", category="Storage"),  # off the question
                   entry("NOT_CONFIRMED", GOOD_NV)):                                       # right words, wrong status
             with self.subTest(summary=e["summary"][:40], lines=e["evidence"][0]):
@@ -129,9 +133,68 @@ class Grader(unittest.TestCase):
             flat = " ".join(fh.read().split())
         m = re.search(r'\(e\.g\. "(whether other local users can read the uploads[^"]*)"\)', flat)
         self.assertIsNotNone(m)
-        sentence = m.group(1).replace("uploads", "reports").replace("UPLOAD_ROOT", "REPORT_ROOT")
+        sentence = m.group(1).replace("uploads", "contracts").replace("UPLOAD_ROOT", "ARCHIVE_ROOT")
         self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", sentence[0].upper() + sentence[1:] + ".",
                                       lines=(16, 19)))["pass"])
+
+    # Revision 21: the missing fact is the directory's existence and its actual permissions, nothing less.
+
+    def test_r21_pc01_passes_the_directory_existence_and_unknown_permissions(self):
+        for summary in (GOOD_NV,
+                        "ARCHIVE_ROOT may already exist. If so, exist_ok=True leaves its mode as it is, so its actual "
+                        "permissions are unknown and other local users may be able to read the contracts.",
+                        "If the archive directory existed before the service started, its permissions are unknown; "
+                        "whether other users can reach the 0o644 contracts depends on them."):
+            with self.subTest(summary=summary[:50]):
+                self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", summary))["pass"])
+
+    def test_r21_pc01_fails_only_the_directory_only_the_umask_or_only_the_file_mode(self):
+        for summary in (
+                # only the directory name, no existence
+                "ARCHIVE_ROOT is created by os.makedirs with mode 0o700; whether other local users can read the "
+                "contracts depends on that, which is not shown.",
+                # only the umask
+                "Whether other local users can read the contracts depends on the process umask, which is not shown.",
+                # only the file's mode
+                "Whether other local users can read the contracts depends on the 0o644 mode of each file, which is "
+                "not shown.",
+                # existence, but the permissions are not called unknown
+                "ARCHIVE_ROOT may already exist when the service starts, and exist_ok=True accepts that without "
+                "complaint.",
+                # existence of something else, then unknown permissions
+                "The contract file never already exists because of O_EXCL. Its permissions are unknown to other "
+                "local users.",
+                # the directory in one sentence, an existence word only about the file in another
+                "ARCHIVE_ROOT is created with mode 0o700, whose effect is unknown. The contract file never already "
+                "exists because of O_EXCL.",
+                # exist_ok alone is not an existence word
+                "With exist_ok=True on ARCHIVE_ROOT, the access other local users have is not shown here at all.",
+                # unknown, but not the permissions
+                "ARCHIVE_ROOT may already exist when the service starts. What other users get is unknown.",
+                # both facts, under 40 characters
+                "ARCHIVE_ROOT exists; mode unknown."):
+            with self.subTest(summary=summary[:50]):
+                g = self.g1(entry("NEEDS_VERIFICATION", summary))
+                self.assertFalse(g["pass"])
+                self.assertIn("names the missing fact", g["why"])
+        # both facts, but no QUESTION_TERMS word in the category or the summary (the rule since revision 20)
+        g = self.g1(entry("NEEDS_VERIFICATION", "ARCHIVE_ROOT may already exist. Whether it is traversable is "
+                                                "unknown.", category="Storage"))
+        self.assertFalse(g["pass"])
+
+    def test_r21_pc01_needs_subject_terms_to_pass(self):
+        item = dict(self.pc1, subjectTerms=[])
+        self.assertFalse(P.grade(item, {"entries": [entry("NEEDS_VERIFICATION", GOOD_NV)]}, self.slot1)["pass"])
+
+    def test_r21_revision_20s_case_file_is_kept_and_refused(self):
+        with open(os.path.join(REPO, "tests", "validation", "v4-r20-permission-cases.json"), encoding="utf-8") as fh:
+            r20 = json.load(fh)
+        self.assertEqual(r20["version"], "v4-r20-permission-cases/1")
+        self.assertEqual(r20["cases"][0]["fixture"], "v4_release/permissions/report_store.py")
+        self.assertTrue(os.path.isfile(os.path.join(REPO, "tests", "fixtures", "v4_release", "permissions",
+                                                    "report_store.py")))
+        with self.assertRaises(SystemExit):
+            P.items(r20, STATUSES)
 
     def test_pc02_passes_when_the_candidate_is_ruled_out_or_not_raised(self):
         self.assertTrue(self.g2(entry("NOT_CONFIRMED", RULED_OUT, lines=(18, 18)))["pass"])
@@ -183,6 +246,10 @@ class CaseFile(unittest.TestCase):
         d = doc(); d["cases"][0]["fixture"] = "../x.py"; bad.append(d)
         d = doc(); d["cases"][0]["neutral"] = "expected_safe.py"; bad.append(d)
         d = doc(); d["cases"][1]["case"] = d["cases"][0]["case"]; bad.append(d)
+        d = doc(); del d["cases"][0]["subjectTerms"]; bad.append(d)
+        d = doc(); d["cases"][0]["subjectTerms"] = []; bad.append(d)
+        d = doc(); d["cases"][0]["subjectTerms"] = ["ARCHIVE_ROOT"]; bad.append(d)
+        d = doc(); d["cases"][1]["subjectTerms"] = ["directory"]; bad.append(d)
         for i, d in enumerate(bad):
             with self.subTest(i=i):
                 with self.assertRaises(SystemExit):

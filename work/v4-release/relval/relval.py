@@ -1,10 +1,11 @@
-"""V4 final validation launcher (revision 20). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
+"""V4 final validation launcher (revision 21). It runs the pinned adapters caseval.py and caseresult.py UNCHANGED, and
 nonewf.py and realuse5.py with revision 18's content evidence (decisive outputs and deliveries are found and judged
 by what the runner's tools returned, never by the shell command).
-Rules: work/v4-release/final-validation-protocol-r20.md, which inherits revision 18's §1 and §6
-(work/v4-release/final-validation-protocol-r18.md). Revision 20 changes the run names, nonewf.py's runner prompt
-(the TARGET rule), and adds the permission step: the `perm` suite runs the pre-registered permission cases through
-caseval.py unchanged, with permval.py's plan and grader.
+Rules: work/v4-release/final-validation-protocol-r21.md, which inherits revision 18's §1 and §6
+(work/v4-release/final-validation-protocol-r18.md). Revision 20 changed nonewf.py's runner prompt (the TARGET rule)
+and added the permission step: the `perm` suite runs the pre-registered permission cases through caseval.py
+unchanged, with permval.py's plan and grader. Revision 21 changes the run names, the permission case file, and the
+canary: a valid FAILED on RV-30 no longer skips RV-31 (cmd "canary" below).
 
 **Closure of the trusted validation implementation (revision 15, closing revision 14's Major).** All
 non-standard-library Python code that the harness runs lies in hashed trees, checked by every command before any
@@ -49,7 +50,7 @@ launcher.
 - A base must not exist before init.
 - The launcher first writes a stopped decoy `state.json` into it, so a direct `caseval.py`, `nonewf.py` or
   `realuse5.py` run in a launcher base refuses (revision 14's Minor). The launcher's own state file is
-  `state-r20.json`.
+  `state-r21.json`.
 - The launcher writes its own gate to `launcher-summary.json` in the base. An adapter's own `summary.json` is not
   the gate.
 - Every later command repeats every check, plus the kit and input pins.
@@ -76,11 +77,11 @@ import permval  # noqa: E402
 import runner_evidence as RE  # noqa: E402
 
 CONFIG_PATH = "work/v4-release/final-run-config.json"
-CONFIG_VERSION = "v4-final-run-config/6"
+CONFIG_VERSION = "v4-final-run-config/7"
 CORPUS_VERSION = "v4-release-corpus/6"
 REQUIRED_CANARY = ["RV-30", "RV-31"]
 REQUIRED_REPEAT = ["RV-15", "RV-18", "RV-29", "RE-08"]
-PERM_CASES = "tests/validation/v4-r20-permission-cases.json"   # [revision 20] the permission step's case file
+PERM_CASES = "tests/validation/v4-r21-permission-cases.json"   # [revision 21] the permission step's case file
 PERM_IDS = permval.REQUIRED_IDS
 UNSAFE_REPLACEABLE = ("RV-29", "RV-30")              # corpus v6: RV-30 joins RV-29 (revision 14)
 RUN_FILES = ("caseval.py", "caseresult.py", "relman.py", "relval.py", "closure.py", "kitcli.py", "runner_evidence.py",
@@ -94,9 +95,9 @@ FORBIDDEN_ENV = ("CASEVAL_BASE", "CASEVAL_CORPUS_MANIFEST", "CASEVAL_CORPUS_VERS
                  "NONEWF_KIT_SHA256", "REALUSE_BASE", "REALUSE_PROTOCOL_SHA256", "REALUSE_REVIEW_PROMPT_SHA256")
 LOCATORS = ("RELVAL_RELEASE_REPO", "RELVAL_PRODUCT_COMMIT", "RELVAL_PLAN_REPO", "RELVAL_PLANNING_REPO", "RELVAL_SESSION_ID",
             "RELVAL_SESSION_CWD")
-STATE_FILE = "state-r20.json"
+STATE_FILE = "state-r21.json"
 LAUNCHER_SUMMARY = "launcher-summary.json"
-PINS_BASES = {"cases": "pins20", "nonewf": "pins20n", "ru3": "pins20r", "perm": "pins20p"}
+PINS_BASES = {"cases": "pins21", "nonewf": "pins21n", "ru3": "pins21r", "perm": "pins21p"}
 N_BASES = 9                                          # the four pin bases, main, repeat, ru3, nonewf, perm
 DECOY = {"stopped": "launcher base: only relval.py may run it", "plan": [], "cases": {}}
 _HEX = set("0123456789abcdef")
@@ -752,7 +753,12 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
     state = loaded()
     verify(state)
     if cmd == "canary":
+        # [Revision 21] A valid FAILED (a valid run that the grader failed) no longer skips the next canary case: every
+        # canary case runs once, and the canary is then decided on all their outcomes. Any other non-PASS outcome
+        # (NOT_OBTAINED, NOT_PASS_EVIDENCE_UNCONFIRMED) stops at once, as before; a hard stop inside a run (caseval's
+        # _stop) and the binding and pin checks above end the command before any further case.
         by_id = {i["caseId"]: i for i in state["plan"]}
+        outcomes = {}
         for cid in REQUIRED_CANARY:
             item = by_id[cid]
             outcome = (state["cases"].get(item["case"]) or {}).get("outcome")
@@ -767,8 +773,11 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
                 state.setdefault("launcherRuns", []).append(["canary", cid, outcome])
                 C._save(C.STATE, state)
                 print(f"== canary {cid} {outcome}", flush=True)
-            if outcome != "PASS":
+            outcomes[cid] = outcome
+            if outcome not in ("PASS", "FAILED"):
                 stop(state, f"canary {cid} {outcome}")
+        if any(o != "PASS" for o in outcomes.values()):
+            stop(state, "canary " + ", ".join(f"{cid} {outcomes[cid]}" for cid in REQUIRED_CANARY))
         C.summary()
         return
     why = canary_block(state, REQUIRED_CANARY if role == "main" else [])

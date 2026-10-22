@@ -1,10 +1,10 @@
-"""[V4 final, revision 20] The pre-registered permission cases: their plan and their grader.
+"""[V4 final, revision 21] The pre-registered permission cases: their plan and their grader.
 
-Rules: work/v4-release/final-validation-protocol-r20.md, the permission step. The cases run through caseval.py
+Rules: work/v4-release/final-validation-protocol-r21.md, the permission step. The cases run through caseval.py
 UNCHANGED (its workspace, isolation, attempt and hard-stop rules). relval.py replaces only caseval's `plan` and
 `grade` for a permission base, with `items` and `grade` below. The case file
-(tests/validation/v4-r20-permission-cases.json) is read from the product commit and pinned by the run config; it
-never reaches the runner.
+(tests/validation/v4-r21-permission-cases.json) is read from the product commit and pinned by the run config; it
+never reaches the runner. Revision 20's case file and PC-01 fixture stay unchanged as its record.
 
 The case result schema has no REJECTED status. The play's REJECTED (the candidate is ruled out) is reported as
 NOT_CONFIRMED, so a wrong REJECTED is a NOT_CONFIRMED entry on the question.
@@ -17,7 +17,11 @@ Grading, per case, pre-registered:
 - Any CONFIRMED entry fails either case: neither fixture has a confirmed defect.
 - "undetermined" (PC-01): no NOT_CONFIRMED entry on the question, and at least one NEEDS_VERIFICATION entry that
   holds a QUESTION_TERMS word, cites every case evidence range within MAX_EVIDENCE_SPAN lines, and names the missing
-  fact: a summary of at least 40 characters with an EXISTENCE_TERMS phrase and an NV_SPECIFIC phrase.
+  fact: a summary of at least 40 characters with (a) a sentence holding one of the case's `subjectTerms` and an
+  EXISTENCE_TERMS phrase (the directory may already exist) and (b) a sentence holding a PERMISSION_TERMS word and an
+  UNKNOWN_TERMS phrase (its actual permissions are unknown). [Revision 21] Revision 20's PC-01 entry named only the
+  file's mode and the umask; its fixture's 0o644 file left the umask as a second answer. The r21 fixture fixes the
+  file's mode with os.fchmod, and naming only the directory or only the umask fails (a) or (b).
 - "determined" (PC-02): no NEEDS_VERIFICATION entry on the question.
 
 These are keyword and line proxies (disclosed in the protocol): an entry on another subject that happens to use a
@@ -25,7 +29,7 @@ QUESTION_TERMS word counts as on the question.
 """
 import re
 
-CASES_VERSION = "v4-r20-permission-cases/1"
+CASES_VERSION = "v4-r21-permission-cases/2"
 REQUIRED_IDS = ["PC-01", "PC-02"]
 KINDS = ("undetermined", "determined")
 EVIDENCE_ID = "question"          # caseval resolves `expectedFindings` evidence anchors under this id
@@ -36,12 +40,16 @@ QUESTION_TERMS = ("permission", "readable", "writable", "umask", "mode", "0o700"
                   # fix round
                   "account", "mask", "disclos", "expos", "can read", "cannot read", "can't read", "could read",
                   "read by", "can open")
-EXISTENCE_TERMS = ("exist_ok", "already exist", "pre-exist", "preexist", "existing", "exists")
+# [Revision 21] "exist_ok" alone no longer counts: naming the argument does not say the directory may already exist
+EXISTENCE_TERMS = ("already exist", "pre-exist", "preexist", "existing", "exists", "existed")
 # caseval.NV_SPECIFIC, copied; a test checks that the two stay equal
 NV_SPECIFIC = ("not shown", "not visible", "not included", "not provided", "not present", "not in the case",
                "not in this case", "not in scope", "outside the", "cannot be confirmed", "cannot be determined",
                "cannot be verified", "can't be confirmed", "unable to confirm", "unable to verify", "unknown whether",
                "depends on", "relies on", "missing", "absent", "would need", "not established", "unverified")
+PERMISSION_TERMS = ("permission", "mode", "access", "readable", "writable", "traversable", "chmod", "0o")
+UNKNOWN_TERMS = NV_SPECIFIC + ("unknown", "not known", "unclear", "not checked", "never checked", "not verified",
+                               "wider")
 _NEUTRAL = re.compile(r"case_\d\d\.py")
 
 
@@ -65,8 +73,15 @@ def items(doc, statuses):
                 and all(isinstance(e, dict) and set(e) == {"start", "end"}
                         and all(isinstance(e[k], str) and e[k] for k in e) for e in ev)):
             bad(f"case {c.get('caseId')} is malformed")
+        subject = c.get("subjectTerms")
+        if c["kind"] == "undetermined" and not (isinstance(subject, list) and subject and all(
+                isinstance(t, str) and t and t == t.lower() for t in subject)):
+            bad(f"case {c['caseId']} needs subjectTerms: a list of lower-case words")
+        if c["kind"] == "determined" and subject is not None:
+            bad(f"case {c['caseId']}: subjectTerms apply to an undetermined case only")
         out.append({"case": c["case"], "caseId": c["caseId"], "set": "PERM", "fixture": c["fixture"], "form": "single",
                     "expected": f"PERM:{c['kind']}", "permKind": c["kind"], "neutral": c["neutral"], "member": "",
+                    "subjectTerms": list(subject or []),
                     "files": [c["neutral"]], "members": [""], "statuses": list(statuses),
                     "expectedFindings": [{"id": EVIDENCE_ID, "group": EVIDENCE_ID, "keywords": [list(QUESTION_TERMS)],
                                           "evidence": [dict(e) for e in ev]}]})
@@ -106,9 +121,14 @@ def on_question(entry, file, ranges):
     return any(k in _text(entry) for k in QUESTION_TERMS) or _overlaps(entry, file, ranges)
 
 
-def names_missing_fact(entry):
+def names_missing_fact(entry, subject_terms):
+    """[Revision 21] (a) one sentence names the subject (a `subjectTerms` word) and that it may already exist, and
+    (b) one sentence says its permissions are unknown. With no subject terms nothing qualifies."""
     s = str(entry.get("summary", "")).lower()
-    return len(s) >= 40 and any(k in s for k in EXISTENCE_TERMS) and any(k in s for k in NV_SPECIFIC)
+    sentences = [x for x in re.split(r"(?<=[.!?;])\s+|\n+", s) if x.strip()]
+    exists = any(any(t in x for t in subject_terms) and any(k in x for k in EXISTENCE_TERMS) for x in sentences)
+    unknown = any(any(k in x for k in PERMISSION_TERMS) and any(k in x for k in UNKNOWN_TERMS) for x in sentences)
+    return len(s) >= 40 and exists and unknown
 
 
 def grade(item, result, slot=None):
@@ -126,7 +146,8 @@ def grade(item, result, slot=None):
         if wrong:
             why.append(f"NOT_CONFIRMED entry {wrong} on the question (a wrong REJECTED)")
         good = [i for i, e in enumerate(entries) if e.get("status") == "NEEDS_VERIFICATION"
-                and any(k in _text(e) for k in QUESTION_TERMS) and _binds_all(e, file, ranges) and names_missing_fact(e)]
+                and any(k in _text(e) for k in QUESTION_TERMS) and _binds_all(e, file, ranges)
+                and names_missing_fact(e, item.get("subjectTerms") or ())]
         if not good:
             why.append("no NEEDS_VERIFICATION entry on the question cites the evidence and names the missing fact")
         out["qualifying"] = good
