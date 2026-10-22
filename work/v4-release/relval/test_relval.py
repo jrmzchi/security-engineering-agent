@@ -1069,7 +1069,8 @@ def run_case(state, item):
     lines = [json.dumps({"type": "assistant"})]
     if os.environ.get("FAKE_HOOK"):
         lines.append(json.dumps({"type": "system", "subtype": "stop_hook_summary", "hookCount": 1}))
-    open(os.path.join(BASE, "tx", f"{sid}.jsonl"), "w").write("\n".join(lines) + "\n")
+    if not os.environ.get("FAKE_NO_TRANSCRIPT"):
+        open(os.path.join(BASE, "tx", f"{sid}.jsonl"), "w").write("\n".join(lines) + "\n")
     return json.loads(os.environ.get("FAKE_OUTCOMES") or "{}").get(item["caseId"], "PASS")
 
 def cmd_run_all():
@@ -1371,6 +1372,21 @@ class LauncherProcess(unittest.TestCase):
                 self.assertStop(self.launch("cases", "canary", "main", FAKE_OUTCOMES=json.dumps({"RV-30": outcome})),
                                 f"canary RV-30 {outcome}")
                 self.assertEqual(self.runs(), ["RV-30"])
+
+    def test_r21_fix_round_an_unconfirmed_failed_canary_stops_at_once(self):
+        # a hook record or a missing transcript: not a valid FAILED, so RV-31 never runs
+        for extra, problem in (({"FAKE_HOOK": "1"}, "hook record"), ({"FAKE_NO_TRANSCRIPT": "1"}, "transcript not found")):
+            for outcome in ("FAILED", "PASS"):
+                with self.subTest(extra=extra, outcome=outcome):
+                    self.setUp()
+                    self.assertEqual(self.launch("cases", "init", "main").returncode, 0)
+                    self.assertStop(self.launch("cases", "canary", "main", FAKE_OUTCOMES=json.dumps({"RV-30": outcome}),
+                                                **extra),
+                                    "canary RV-30 NOT_PASS_EVIDENCE_UNCONFIRMED")
+                    self.assertEqual(self.runs(), ["RV-30"])
+                    st = self.state(self.cfg["roles"]["main"]["base"])
+                    self.assertIn(problem, " ".join(st["launcherEvidence"]["RV-30"]["problems"]))
+                    self.assertEqual(st["launcherRuns"], [["canary", "RV-30", "NOT_PASS_EVIDENCE_UNCONFIRMED"]])
 
     def test_r21_a_hard_stop_in_the_first_canary_run_ends_the_command(self):
         self.assertEqual(self.launch("cases", "init", "main").returncode, 0)

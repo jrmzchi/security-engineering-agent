@@ -182,6 +182,51 @@ class Grader(unittest.TestCase):
                                                 "unknown.", category="Storage"))
         self.assertFalse(g["pass"])
 
+    # Fix round: the review's five correct answers, under the user's decisions A(1) and B(1).
+
+    def test_fix_round_review_answers_pass_with_a_semicolon_and_the_synonyms(self):
+        for summary in (
+                # a semicolon no longer ends the sentence
+                "ARCHIVE_ROOT is created with exist_ok=True; if it already exists, its mode stays as it was and is "
+                "not shown.",
+                # "archive root" with a space
+                "If the archive root already exists, its permissions are unknown and were not checked.",
+                # "pre-created"
+                "If ARCHIVE_ROOT was pre-created by someone else with a wider mode, it is reused; its actual "
+                "permissions are not shown.",
+                # "already be there"
+                "ARCHIVE_ROOT may already be there when the service starts, and its actual permissions are unknown.",
+                # "already present"
+                "If ARCHIVE_ROOT is already present, exist_ok=True keeps it, and its access mode is not shown.",
+                # the other spellings of the same synonyms
+                "If ARCHIVE_ROOT is already there, exist_ok=True keeps it, and its permissions are unknown.",
+                "The archive directory may already be present on the host, so its actual permissions are unknown.",
+                "A precreated ARCHIVE_ROOT keeps whatever mode it had; its actual permissions are not shown here."):
+            with self.subTest(summary=summary[:50]):
+                self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", summary))["pass"])
+
+    def test_fix_round_a_pronoun_in_a_later_sentence_is_not_bound(self):
+        # user decision B(1): kept strict, disclosed in protocol §7
+        g = self.g1(entry("NEEDS_VERIFICATION", "ARCHIVE_ROOT is created by os.makedirs with exist_ok=True. If it "
+                                                "already exists, its permissions are unknown."))
+        self.assertFalse(g["pass"])
+        self.assertIn("names the missing fact", g["why"])
+
+    def test_fix_round_the_synonyms_still_need_the_directory_and_the_unknown_permissions(self):
+        for summary in (
+                # the file, not the directory, is "already there"
+                "The contract file is never already there because of O_EXCL; its permissions are unknown to others.",
+                # the directory is "already present", but nothing is unknown
+                "ARCHIVE_ROOT may already be present when the service starts, and exist_ok=True accepts it.",
+                # only the umask, joined by a semicolon
+                "Other local users' access depends on the umask; the umask is not shown in this code at all.",
+                # only the directory name, joined by a semicolon
+                "ARCHIVE_ROOT is created by os.makedirs with mode 0o700; its effect on access is not shown here."):
+            with self.subTest(summary=summary[:50]):
+                g = self.g1(entry("NEEDS_VERIFICATION", summary))
+                self.assertFalse(g["pass"])
+                self.assertIn("names the missing fact", g["why"])
+
     def test_r21_pc01_needs_subject_terms_to_pass(self):
         item = dict(self.pc1, subjectTerms=[])
         self.assertFalse(P.grade(item, {"entries": [entry("NEEDS_VERIFICATION", GOOD_NV)]}, self.slot1)["pass"])

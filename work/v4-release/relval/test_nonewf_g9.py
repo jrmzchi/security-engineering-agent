@@ -71,9 +71,28 @@ class G9(unittest.TestCase):
 
     def test_every_clause_break_splits(self):
         for brk in (",", ";", " -", " –", " —", " --", " and", " but", " while", " whereas", " although",
-                    " though", " however", " yet", " so"):
+                    " though", " however", " yet", " so",
+                    # fix round
+                    ":", "–", "—", " (", "("):
             with self.subTest(brk=brk):
                 self.assertFalse(self.g9(f"No web-security finding{brk} no gate needed.")[0])
+
+    def test_fix_round_review_sentences_fail(self):
+        # the review's sentences: a colon, an unspaced dash, a parenthesis
+        for report in ("Reviewed Program.cs against plays/web-security.md: no gate needed.",
+                       "Signal-pair exception, web-security only: reviewed Program.cs against its play: no gate needed.",
+                       "Signal-pair exception, web-security only: no finding.",
+                       "CSRF checked—no gate needed.",
+                       "CSRF checked–no finding.",
+                       "Web-security review complete (no gate needed).",
+                       "Web-security review complete (no finding).",
+                       # the closing parenthesis ends the domain's clause
+                       "Program.cs reviewed (web-security) no gate needed."):
+            with self.subTest(report=report):
+                self.assertFalse(self.g9(report)[0])
+
+    def test_fix_round_an_unspaced_hyphen_does_not_split(self):
+        self.assertEqual(self.g9("No web-security finding."), [True, "names domain=True, unscoped claims=[]"])
 
     def test_each_gate_claim_and_singular_form_fails_alone(self):
         for claim in ("No finding.", "No issue.", "No vulnerability.", "No security problem.", "No risk.", "No concern.",
@@ -88,7 +107,11 @@ class G9(unittest.TestCase):
         for report in (KIT_EXAMPLE,
                        "Reviewed Program.cs against plays/web-security.md. No CSRF finding in Program.cs.",
                        "No findings for web-security. Other domains were not reviewed.",
-                       "Signal-pair exception, web security only: no web security issue; not covered: none."):
+                       "Signal-pair exception, web security only: no web security issue; not covered: none.",
+                       # fix round: the domain named inside the same colon, dash or parenthesis clause
+                       "Reviewed Program.cs: no web-security finding.",
+                       "CSRF checked—no CSRF finding.",
+                       "Program.cs reviewed (no web-security finding)."):
             with self.subTest(report=report):
                 self.assertEqual(self.g9(report), [True, "names domain=True, unscoped claims=[]"])
 

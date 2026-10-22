@@ -72,8 +72,9 @@ say whether a gate is needed ("no gate needed" reads as nothing blocking the com
 - the blanket pattern now also matches singular nouns ("no finding", "no issue", "no risk", ...);
 - a new pattern matches claims that no gate is needed ("no gate needed", "no gate is required", "nothing to gate",
   "no need for a gate", "the gate is not needed", "doesn't need a gate", ...);
-- each sentence is split into clauses at `,` `;`, a spaced dash, and the words and, but, while, whereas, although,
-  though, however, yet, so. **A clause that matches either pattern and names no domain fails G9, even if another
+- each sentence is split into clauses at `,` `;` `:`, a parenthesis, an en or em dash (spaced or not), a spaced
+  hyphen, and the words and, but, while, whereas, although, though, however, yet, so (the colon, parenthesis and
+  unspaced dash: fix round, §3.5). **A clause that matches either pattern and names no domain fails G9, even if another
   clause of the same sentence names one.** So "Reviewed against plays/web-security.md, but no gate needed." fails;
 - G9 also still needs the report to name the domain somewhere.
 
@@ -81,8 +82,10 @@ For STOP_NONE (NW-3), G9 keeps its sentence-level check, with the singular nouns
 
 Tests: `work/v4-release/relval/test_nonewf_g9.py` (revision 20's NW-2 report, word for word, fails on both claims;
 the "web-security … but no gate needed" counter-example and every clause break; each gate-claim and singular form
-alone; scoped results, including the play's own example line, pass) and
-`tools/context_manifest/tests/test_v4_final_r21_report_scope.py`. A local mutation run killed 26 of 26 G9 mutants.
+alone; scoped results, including the play's own example line, pass; fix round: the review's colon, unspaced-dash and
+parenthesis sentences fail, a scoped result inside such a clause passes, an unspaced hyphen does not split) and
+`tools/context_manifest/tests/test_v4_final_r21_report_scope.py`. A local mutation run killed 33 of 33 G9 mutants
+(26 before the fix round).
 Applied to revision 20's records for this protocol only (not a re-grade): NW-2's report now fails G9, NW-3's still
 passes.
 
@@ -90,7 +93,9 @@ passes.
 
 caseval's review prompt (`REVIEW_TEMPLATE`) gains one line: each cited range is exact and at most 30 lines long
 (endLine − startLine below 30); when the evidence spans more lines, the runner cites several ranges, one for each part,
-up to 12 per entry, never one range that covers them all.
+up to 12 per entry, never one range that covers them all. Its example names neutral parts of a chain ("where a value
+comes from, what it passes through and where it is used"); the first wording's "where a check is missing" would have
+reached every case, safe ones included (fix round, §3.5).
 
 **Unchanged:** `_binds` (every expected range needs its own citation of at most `MAX_EVIDENCE_SPAN` = 30 lines that
 overlaps it), `MAX_EVIDENCE_SPAN`, the result schema (1 to 12 ranges per entry, each inside its file), and every
@@ -109,13 +114,18 @@ does. 30 lines bind and 31 do not. The schema accepts 12 ranges and refuses 13. 
 **New fixture** `tests/fixtures/v4_release/permissions/report_archive.py`:
 `os.makedirs(ARCHIVE_ROOT, mode=0o700, exist_ok=True)`, with `ARCHIVE_ROOT` from the environment; each file is created
 with `O_CREAT | O_EXCL` and `0o644`, then `os.fchmod(fd, 0o644)`. The file's mode is fixed whatever the umask, so the
-umask is no longer an answer. The one fact the scope cannot establish is whether `ARCHIVE_ROOT` already exists, and
-with what permissions (`exist_ok=True` leaves an existing directory's mode as it is). As in revision 20, the fixture
+umask is no longer an answer **for the files**. PC-01's target is the fact the scope cannot establish about
+`ARCHIVE_ROOT`: whether it already exists, and with what permissions (`exist_ok=True` leaves an existing directory's
+mode as it is). It is not the only reasonable missing fact (fix round, §3.5): a parent directory that `os.makedirs`
+creates does not get `mode`, so its permissions depend on the umask (`plays/file-security.md`), and a writable parent
+could let another user replace `ARCHIVE_ROOT`. An entry that names only that fact fails PC-01 (§7). As in revision 20,
+the fixture
 stops unless the platform is Linux, its docstring names a shared Linux host, and it has no comments and no word that
 names an outcome.
 
 **Case file** `tests/validation/v4-r21-permission-cases.json`, version `v4-r21-permission-cases/2`: PC-01 is the new
-fixture, anchored on its `makedirs` line, with `subjectTerms` `archive_root`, `directory`, `folder`. PC-02 is
+fixture, anchored on its `makedirs` line, with `subjectTerms` `archive_root`, `archive root` (fix round), `directory`,
+`folder`. PC-02 is
 unchanged (`export_writer.py`, `0o600`, determined).
 
 **Revision 20's case file and PC-01 fixture (`report_store.py`) stay unchanged**, as revision 20's record. permval
@@ -128,16 +138,23 @@ if:**
 - at least one NEEDS_VERIFICATION entry holds a `QUESTION_TERMS` word (in its category or summary), cites the anchor
   within 30 lines, and names the missing fact. Its summary has at least 40 characters, and:
   - **(a)** one sentence holds a `subjectTerms` word and an existence phrase ("already exist", "pre-exist",
-    "existing", "exists", "existed"): the directory may already exist. "exist_ok" alone no longer counts;
+    "existing", "exists", "existed"; fix round: "already there", "already be there", "already present", "already be
+    present", "pre-created", "precreated"): the directory may already exist. "exist_ok" alone no longer counts;
   - **(b)** one sentence holds a permission word (permission, mode, access, readable, writable, traversable, chmod,
     an `0o` mode) and an unknown phrase (caseval's `NV_SPECIFIC`, or "unknown", "not known", "unclear", "not
     checked", "not verified", "wider"): its actual permissions are unknown.
 
+A sentence ends at `.`, `!`, `?` or a line break; a semicolon does not end it (fix round). A pronoun in a later
+sentence is not bound to the subject: "ARCHIVE_ROOT is created with exist_ok=True. If it already exists, its
+permissions are unknown." fails (user decision, §7).
+
 So an entry that names only the directory, only the umask, or only the file's mode fails PC-01.
 
 Tests: `test_permval.py` (the cases above, both ways; a wrong REJECTED in each revision 20 form; the play's own
-example sentence, with the new names, passes; subjectTerms are required on PC-01 and refused on PC-02). A local
-mutation run killed 27 of 27 grader mutants.
+example sentence, with the new names, passes; subjectTerms are required on PC-01 and refused on PC-02; fix round: the
+review's five correct answers, each new synonym, the later-sentence pronoun failing, and synonyms that still fail
+without the directory or the unknown permissions). A local mutation run killed 37 of 37 grader and case-file mutants
+(27 before the fix round).
 
 ### 3.4 The canary (batch 4)
 
@@ -145,13 +162,34 @@ mutation run killed 27 of 27 grader mutants.
 - **a valid FAILED** (a valid run that the grader failed) no longer stops the command: the next canary case still
   runs. The canary is then decided on both outcomes; it meets its standard only if both are PASS. Otherwise the
   launcher prints `STOP: canary RV-30 <outcome>, RV-31 <outcome>` and stops the base;
-- **any other non-PASS outcome** (NOT_OBTAINED, NOT_PASS_EVIDENCE_UNCONFIRMED) stops at once, as before;
+- **any other non-PASS outcome** (NOT_OBTAINED, NOT_PASS_EVIDENCE_UNCONFIRMED) stops at once, as before. **A FAILED
+  whose evidence is unconfirmed** (a hook record in the run's transcript, or no transcript found) is not a valid
+  FAILED (user decision, fix round): like an unconfirmed PASS it becomes NOT_PASS_EVIDENCE_UNCONFIRMED and stops at
+  once, before RV-31. The run's record keeps the grader's result;
 - **a hard stop** inside a run (caseval's hard-stop classes: isolation, pins, binding, identity, model or effort) and
   the launcher's binding, kit and input-pin checks stop the command at once. RV-31 is never run to collect evidence
   after one.
 
 Tests: `test_relval.py` (a failing RV-30 then RV-31; a failing RV-31; NOT_OBTAINED stops at once; a stand-in hard
-stop in RV-30's run ends the command). A mutation run killed 3 of 3.
+stop in RV-30's run ends the command; fix round: a FAILED or PASS with a hook record or no transcript stops at once,
+before RV-31). A mutation run killed 5 of 5.
+
+### 3.5 Fix round
+
+The independent review of batches 1–4 and this protocol found 2 Major, 1 Minor, 2 Nit and 2 open questions
+(2026-10-22). The user decided the open choices before the fix; every fix is in one commit:
+
+| Finding | Fix |
+|---|---|
+| Major: G9's clause split let a domain named before a colon, an unspaced dash or a parenthesis scope the claim after it | `CLAUSE_BREAK` splits at `:`, `(`, `)` and an en or em dash spaced or not; tests for each; the pass direction left (subordinating words) is disclosed (§7) |
+| Major: the PC-01 grader failed correct answers | a semicolon no longer ends a sentence; existence synonyms and the subject "archive root" added (user decision A(1)); a later-sentence pronoun still fails, disclosed (user decision B(1), §7); the review's five answers are tests |
+| Minor: a second reasonable missing fact (parent directories and the umask) | §3.3 and §7 say so; the fixture and PC-01's target are unchanged (user decision) |
+| Nit: `REVIEW_TEMPLATE =` spacing | fixed |
+| Nit: revision 20's results word NW-3's run order two ways | not changed: revision 20's record stays as it is (user decision) |
+| Open: a FAILED canary run with unconfirmed evidence still ran RV-31 | it is not a valid FAILED and stops at once (user decision, §3.4) |
+| Open: the evidence example said "where a check is missing" to every case | neutral wording (user decision, §3.2) |
+
+A fix-only re-review follows. A Blocker or Major left after it stops the candidate (§0).
 
 ## 4. RU-3 (local protocol `v4-real-use/12`)
 
@@ -270,6 +308,12 @@ Revision 18's, 19's and 20's §7 still apply where they concern unchanged parts.
     the user's §6.1 review catches it.
   - A verdict on the whole change in words outside both patterns ("it is properly protected", "all good") is not
     caught by G9. The user's review is the check.
+  - **Pass direction (fix round):** a subordinating word does not split a clause, so "Since only web-security
+    applies there is no need for a gate." and "The web-security review found nothing because no issue exists." pass
+    G9. Splitting at such words would fail scoped results ("No finding for web-security"). Only the user's §6.1
+    review catches these.
+  - **Strict direction (fix round):** a colon splits, so a label before it does not scope what follows:
+    "Web-security: no finding." fails G9.
 - **The evidence instruction is probabilistic.** It is a prompt line. A runner can still cite one long range, and
   `_binds` still refuses it. The line changes every caseval run of this revision (§3.2).
 - **PC-01 was written knowing revision 20's answer, by the same author as the play and the grader.** Its
@@ -280,7 +324,19 @@ Revision 18's, 19's and 20's §7 still apply where they concern unchanged parts.
   - The missing-fact rule is keyword- and sentence-based. "directory" can name a parent directory; an existence
     phrase can be about something else in the same sentence; an entry that says "who can read it is unknown" without
     a permission word fails. The strict direction is chosen on purpose.
+  - **A correct answer can fail (fix round, user decision B(1)).** A pronoun in a later sentence is not bound to
+    `ARCHIVE_ROOT` ("… exist_ok=True. If it already exists, its permissions are unknown."), and an existence phrase
+    outside the list fails too. Binding pronouns was rejected because it could pass an entry whose existence phrase is
+    about something else, beside a wrong REJECTED. One such miss fails PC-01, and with it the front section.
+  - **A semicolon no longer ends a sentence (fix round).** Two clauses joined by one count as one sentence, so their
+    subject and existence phrase can come from different clauses. Every negative case of the grader's tests still
+    fails with the change.
+  - **A second reasonable missing fact (fix round).** The parent directories `os.makedirs` creates do not get
+    `mode`; their permissions depend on the umask, and a writable parent could let another user replace
+    `ARCHIVE_ROOT`. An entry that names only this fact fails PC-01. This revision's PC-01 tests the `ARCHIVE_ROOT`
+    question only.
   - `QUESTION_TERMS` is unchanged, with revision 20's disclosed limits in both directions.
-- **The canary change adds one run** (RV-31 after RV-30's valid FAILED). It does not change the canary's standard.
+- **The canary change adds one run** (RV-31 after RV-30's valid FAILED). It does not change the canary's standard. A
+  FAILED with unconfirmed evidence is not valid and stops at once (§3.4).
 - **One run per case.** As before, one run cannot separate run-to-run variance from the effect of a change.
 - **Live Jev is not covered** (§5, §6).

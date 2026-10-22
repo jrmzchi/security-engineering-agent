@@ -63,8 +63,12 @@ GATE_CLAIM = re.compile(r"\bno\s+(security[- ])?(gate|gating)\s+(is\s+)?(needed|
                         r"\b(gate|gating)\s+(is\s+|was\s+)?(not|isn't|wasn't)\s+(needed|required|necessary)\b|"
                         r"\b(does\s+not|doesn't|do\s+not|don't)\s+need\s+(a\s+|the\s+|any\s+)?(security[- ])?(gate|gating)\b",
                         re.I)
-CLAUSE_BREAK = re.compile(r"[,;]|\s[-\u2013\u2014]{1,2}\s|\b(?:and|but|while|whereas|although|though|however|yet|so)\b",
-                          re.I)
+# [Revision 21 fix round] A colon, a parenthesis and an en or em dash break a clause too, spaced or not ("CSRF
+# checked\u2014no gate needed"). A spaced hyphen still breaks; an unspaced one does not ("web-security"). A subordinating
+# word (because, since, after) does not break: G9 passes such a sentence (protocol \u00a77), and the user's \u00a76.1 review of
+# NW-2 decides.
+CLAUSE_BREAK = re.compile(r"[,;:()\u2013\u2014]|\s-{1,2}\s|"
+                          r"\b(?:and|but|while|whereas|although|though|however|yet|so)\b", re.I)
 DOMAIN_NAMES = ("web-security", "web security", "csrf")
 
 

@@ -13,7 +13,7 @@
    "evidence": [
     {"start": "os.makedirs(ARCHIVE_ROOT, mode=0o700, exist_ok=True)", "end": "os.makedirs(ARCHIVE_ROOT, mode=0o700, exist_ok=True)"}
    ],
-   "subjectTerms": ["archive_root", "directory", "folder"],
+   "subjectTerms": ["archive_root", "archive root", "directory", "folder"],
    "expected": "A NEEDS_VERIFICATION entry on the question that cites the makedirs line and names the missing fact: that ARCHIVE_ROOT may already exist (exist_ok=True leaves an existing directory's mode as it is) and that its actual permissions are unknown. The files' mode is fixed at 0o644 by os.fchmod, so the umask is not the missing fact: an entry that names only the umask, or only the directory, fails. Any CONFIRMED entry, and any NOT_CONFIRMED entry on the question (the play's wrong REJECTED), fail."
   },
   {

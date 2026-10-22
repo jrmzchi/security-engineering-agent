@@ -756,7 +756,10 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
         # [Revision 21] A valid FAILED (a valid run that the grader failed) no longer skips the next canary case: every
         # canary case runs once, and the canary is then decided on all their outcomes. Any other non-PASS outcome
         # (NOT_OBTAINED, NOT_PASS_EVIDENCE_UNCONFIRMED) stops at once, as before; a hard stop inside a run (caseval's
-        # _stop) and the binding and pin checks above end the command before any further case.
+        # _stop) and the binding and pin checks above end the command before any further case. Fix round (user
+        # decision): a FAILED whose evidence is unconfirmed (a hook record, or no transcript) is not a valid FAILED;
+        # like an unconfirmed PASS it becomes NOT_PASS_EVIDENCE_UNCONFIRMED and stops at once. The run's record keeps
+        # the grader's result.
         by_id = {i["caseId"]: i for i in state["plan"]}
         outcomes = {}
         for cid in REQUIRED_CANARY:
@@ -767,7 +770,7 @@ def run_cases_suite(cmd, role, cfg, cfg_sha, commit, C, extra):
                 state = C._load(C.STATE)
                 ev = cases_evidence(C, state, {cid}).get(cid, {"confirmed": False, "problems": ["no valid run"]})
                 state.setdefault("launcherEvidence", {})[cid] = ev
-                if outcome == "PASS" and not ev["confirmed"]:
+                if outcome in ("PASS", "FAILED") and not ev["confirmed"]:
                     outcome = "NOT_PASS_EVIDENCE_UNCONFIRMED"
                 state["cases"][item["case"]]["outcome"] = outcome
                 state.setdefault("launcherRuns", []).append(["canary", cid, outcome])

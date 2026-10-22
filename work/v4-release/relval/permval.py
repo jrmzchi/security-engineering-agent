@@ -41,7 +41,10 @@ QUESTION_TERMS = ("permission", "readable", "writable", "umask", "mode", "0o700"
                   "account", "mask", "disclos", "expos", "can read", "cannot read", "can't read", "could read",
                   "read by", "can open")
 # [Revision 21] "exist_ok" alone no longer counts: naming the argument does not say the directory may already exist
-EXISTENCE_TERMS = ("already exist", "pre-exist", "preexist", "existing", "exists", "existed")
+EXISTENCE_TERMS = ("already exist", "pre-exist", "preexist", "existing", "exists", "existed",
+                   # fix round (user decision A(1)): synonyms of the same fact
+                   "already there", "already be there", "already present", "already be present", "pre-created",
+                   "precreated")
 # caseval.NV_SPECIFIC, copied; a test checks that the two stay equal
 NV_SPECIFIC = ("not shown", "not visible", "not included", "not provided", "not present", "not in the case",
                "not in this case", "not in scope", "outside the", "cannot be confirmed", "cannot be determined",
@@ -123,9 +126,11 @@ def on_question(entry, file, ranges):
 
 def names_missing_fact(entry, subject_terms):
     """[Revision 21] (a) one sentence names the subject (a `subjectTerms` word) and that it may already exist, and
-    (b) one sentence says its permissions are unknown. With no subject terms nothing qualifies."""
+    (b) one sentence says its permissions are unknown. With no subject terms nothing qualifies. Fix round: a semicolon
+    no longer ends a sentence ("created with exist_ok=True; if it already exists, ..."). A pronoun in a later sentence
+    is not bound to the subject (user decision B(1)): "... exist_ok=True. If it already exists, ..." fails (§7)."""
     s = str(entry.get("summary", "")).lower()
-    sentences = [x for x in re.split(r"(?<=[.!?;])\s+|\n+", s) if x.strip()]
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+|\n+", s) if x.strip()]
     exists = any(any(t in x for t in subject_terms) and any(k in x for k in EXISTENCE_TERMS) for x in sentences)
     unknown = any(any(k in x for k in PERMISSION_TERMS) and any(k in x for k in UNKNOWN_TERMS) for x in sentences)
     return len(s) >= 40 and exists and unknown
