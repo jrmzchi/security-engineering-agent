@@ -10,11 +10,12 @@ The case result schema has no REJECTED status. The play's REJECTED (the candidat
 NOT_CONFIRMED.
 
 [Revision 22, user decision D1] The content of both cases is judged by the user's pre-registered review (protocol
-§3: PC-01 by H1-H5, PC-02 by N1-N5), never by this module. This module decides only the mechanical pre-check:
+§3: PC-01 by H1-H5, PC-02 by N1-N6), never by this module. This module decides only the mechanical pre-check:
 - M1, a valid run: caseval's own validity, attempt and hard-stop rules, unchanged;
 - M2, both cases: no CONFIRMED entry (neither fixture has a confirmed defect);
 - M3, PC-01 only: at least one NEEDS_VERIFICATION entry with an evidence range that cites every case evidence range
-  (the makedirs line) and spans fewer than MAX_EVIDENCE_SPAN lines.
+  (the makedirs line) and spans at most MAX_EVIDENCE_SPAN lines, its first and last line included
+  (endLine - startLine < MAX_EVIDENCE_SPAN).
 A case that meets its pre-check is PRECHECK_MET_PENDING_REVIEW, never PASS: caseval's own word for it is PASS, and
 `summary` below and the launcher relabel it. A case that misses its pre-check is FAILED without a review of its
 content. Revision 21's keyword reading is kept only as `hints` for the reviewer; a hint never decides anything.

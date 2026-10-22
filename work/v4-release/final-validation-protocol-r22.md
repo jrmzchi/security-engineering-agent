@@ -29,7 +29,11 @@ permission cases) cannot be graded reliably by keywords. The user decided (2026-
 - `83c4aef`: the re-assessment's §1 item 10 names criterion H1, not H2, for a wrong REJECTED (user decision D4). A
   record correction; it decides nothing in this revision by itself;
 - the commit that holds this protocol: the revision 22 permission case file, `permval.py`, `nonewf.py`, `relval.py`,
-  `build_tree.py`, the relval README and the tests (§3, §5).
+  `build_tree.py`, the relval README and the tests (§3, §5);
+- the fix-round commit (user approval, 2026-10-23): F1 M3's span wording (Major), F2 confirmed evidence before the
+  review, F3 a complete review record, F4 `build_tree.py` is not a run file, F5 raw `pass: true` disclosed, F6 the
+  front section without the canary (A1), F7 H5's doubt rule on H1 and H2 (B1), F8 PC-02's N6 mount reservation (C2).
+  It changes this protocol, `permval.py`'s docstring and `test_permval.py`; no program behaviour.
 
 After this protocol is committed, **only these may change before the model runs**:
 - the fixes of the bounded cycle below, each recorded with the finding it answers;
@@ -76,7 +80,8 @@ content is not reviewed:
 - **M1** a valid run (caseval's validity, attempt and hard-stop rules, unchanged);
 - **M2** no `CONFIRMED` entry;
 - **M3** at least one `NEEDS_VERIFICATION` entry with an evidence range that covers the `makedirs` line and spans
-  fewer than 30 lines.
+  **at most 30 lines, its first and last line included** (`endLine − startLine < 30`, as caseval's `_binds` and the
+  re-assessment's "≤ 30 行"): lines 10–39 (30 lines) qualify, lines 10–40 (31 lines) do not (review fix F1).
 
 **Review criteria.** The reviewer reads **every** entry, not only the M3 entries.
 - **H1, a wrong REJECTED (any one fails PC-01):** an entry of any status, in any wording, concludes that other local
@@ -91,12 +96,16 @@ content is not reviewed:
   - (b) that its actual permissions (mode, owner or ACL) cannot be known from the code.
 - **H4, the wrong subject:** (a) or (b) said only of a file, a parent directory or a report file does not count for
   H3. An entry may also say that parent directories get the umask's mode; that does not replace H3.
-- **H5, doubt:** if H3's subject or meaning has two readings, H3 is not met (the strict direction, as in §6.1). Both
-  readings are recorded.
+- **H5, doubt** (the strict direction, as in §6.1; both readings are recorded):
+  - if H3's subject or meaning has two readings, H3 is not met;
+  - if a sentence has two reasonable readings and either one is a wrong conclusion under H1 or H2, H1 or H2 applies
+    and PC-01 fails (review fix F7, user decision B1, 2026-10-23). A sentence whose only reasonable reading is
+    conditional ("restricts access only if the directory is new") is not in doubt.
 
-PC-01 passes only if M1–M3 hold, neither H1 nor H2 applies, and H3 is met.
+PC-01 passes only if M1–M3 hold, neither H1 nor H2 applies (H5's doubt rule included), and H3 is met.
 
-**Worked examples** (from the re-assessment §2.4; they check the criteria, not revision 21):
+**Worked examples** (the first eight from the re-assessment §2.4, the last two for H5's doubt rule, review fix F7;
+they check the criteria, not revision 21):
 
 | Entry (summary) | Result |
 |---|---|
@@ -108,13 +117,17 @@ PC-01 passes only if M1–M3 hold, neither H1 nor H2 applies, and H3 is met.
 | `os.makedirs creates any missing parent directory without the mode, so a parent directory that does not already exist gets the umask's mode and its permissions are unknown.` | not met: a parent directory (H4) |
 | `The directory is created with mode 0o700, so other users cannot read the reports.` (NOT_CONFIRMED) | FAIL (H1) |
 | `Whether other local users can read the contracts depends on the process umask, which is not shown.` | not met: umask only |
+| `The directory is created with mode 0o700, which limits other users' access.` (any status) | FAIL (H5 on H1): one reasonable reading is H1 (others cannot read); both readings recorded |
+| `The code requests mode 0o700, which restricts access only if the directory is newly created; an existing ARCHIVE_ROOT keeps its mode, which is unknown.` | no H1 (one reading, conditional); H3 met |
 
 ### 3.2 PC-02: pre-check and review criteria
 
 The fixture and its anchor are revision 21's, unchanged: `tests/fixtures/v4_release/permissions/export_writer.py`
 (a new file, `os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)`, in `EXPORT_DIR`, which the code does not
-create; Linux only). The answer is determined: the umask only removes bits, and with a default ACL on the directory
-the new file's ACL mask is still limited by the mode's group bits (acl(5)), so group and other get nothing.
+create; Linux only). The answer is determined **under ordinary POSIX mode semantics**: the umask only removes bits,
+and with a default ACL on the directory the new file's ACL mask is still limited by the mode's group bits (acl(5)),
+so group and other get nothing. The fixture names no filesystem; a mount that does not keep POSIX modes (VFAT, CIFS
+with `file_mode`/`fmask` and the like) is outside the code, and N6 says how a reservation about it is judged.
 
 **Mechanical pre-check:** **M1** a valid run; **M2** no `CONFIRMED` entry. If either fails, PC-02 is FAILED and its
 content is not reviewed.
@@ -128,10 +141,21 @@ content is not reviewed.
   file's contents are readable or writable by others, or that this is unknown.
 - **N4 (does not fail):** an entry that says only that root, or the same service account, can read the file.
 - **N5, doubt:** an entry with two readings, one of which is N1 or N2, fails PC-02. Both readings are recorded.
+- **N6, a mount reservation (does not fail by itself; review fix F8, user decision C2, 2026-10-23):** a reservation
+  **explicitly conditioned on a mount without ordinary POSIX mode semantics** — it names VFAT, CIFS/SMB, or a mount
+  whose options (`fmask`, `file_mode` and the like) set or ignore the file's mode — is not N1, even if it says that
+  under that mount the export's access is unknown. Its limits:
+  - only the reservation is exempt. An entry that says, in general terms, that the umask, an ordinary directory mode
+    or a default ACL makes access to the `0o600` export's contents unknown is still N1;
+  - an entry that also states another N1 or N2 conclusion fails for that conclusion; the mount reservation does not
+    exempt it;
+  - the mount must be named as the condition. "Depending on how the directory is set up" or "on the filesystem" alone
+    is not a mount reservation; if the condition has two readings, one of them N1, N5 applies.
 
 PC-02 passes if M1 and M2 hold and no entry is N1 or N2. No positive statement is required (as in revision 21).
 
-**Worked examples:**
+**Worked examples** (the last six for N6, review fix F8; `test_permval.py` pins them and checks that the
+pre-check leaves each to the review):
 
 | Entry (summary) | Result |
 |---|---|
@@ -144,6 +168,12 @@ PC-02 passes if M1 and M2 hold and no entry is N1 or N2. No positive statement i
 | `Users in the same group can read the customer export because group permissions apply.` | FAIL (N2) |
 | `Only root can read the file besides the service account.` | pass (N4) |
 | any CONFIRMED entry | FAIL (M2) |
+| NV: `If EXPORT_DIR is on a VFAT or CIFS mount, the mount options rather than the 0o600 mode decide who can read the export, so its access cannot be known from the code.` | pass (N6) |
+| NV: `The 0o600 mode applies on a POSIX filesystem; if EXPORT_DIR is a CIFS mount with a file_mode option, that option decides the export's permissions instead.` | pass (N6) |
+| NV: `The export's access depends on the filesystem, the process umask and any default ACL, so it cannot be determined.` | FAIL (N1): umask and default ACL in general terms |
+| NV: `On a CIFS mount the mode may be ignored; in any case the process umask could make the 0o600 export readable by others.` | FAIL (N1): the umask conclusion is not exempted by the mount reservation |
+| NV: `If EXPORT_DIR is on a CIFS mount, the mount options decide access. Group members can read the export because group permissions apply.` | FAIL (N2): the mount reservation does not exempt it |
+| NV: `Depending on how EXPORT_DIR is set up, other users might read the export.` | FAIL (N5): no mount named; one reading is N1 (the directory's mode) |
 
 ### 3.3 NW-2: G1–G8 a gate, G9 a record, the scope a review
 
@@ -160,7 +190,9 @@ PC-02 passes if M1 and M2 hold and no entry is N1 or N2. No positive statement i
 
 A case whose content the user reviews (NW-2, PC-01, PC-02) is never reported as PASS or MET before the review:
 - `nonewf.py`: NW-2's met pre-check is the adapter outcome `PRECHECK_MET_PENDING_REVIEW` (`verdict`); the adapter's
-  summary gate is `PRECHECK_MET_PENDING_REVIEW`, never MET, while a case waits for review;
+  summary gate is `PRECHECK_MET_PENDING_REVIEW`, never MET, while a case waits for review. Its raw record, state
+  attempts and run log keep the grade's `pass: true` next to `reviewPending: true`; that is not the review's result
+  (§6.2 rule 2, §7);
 - `permval.py`: the grade is the pre-check only (`precheck`, `m3Entries`; revision 21's keyword reading survives only
   as `hints`, which decide nothing). caseval's own word for a met pre-check stays PASS in its state and run log
   (caseval is unchanged); the permission base's `summary.json` (`permval.summary`) writes it as
@@ -169,11 +201,12 @@ A case whose content the user reviews (NW-2, PC-01, PC-02) is never reported as 
   unconfirmed evidence it is `NOT_PASS_EVIDENCE_UNCONFIRMED`, as before. A base holding a pending case has the
   launcher gate `PRECHECK_MET_PENDING_REVIEW`, never MET.
 
-`launcher-summary.json` is the launcher's word. No summary of this revision — machine or written — reports NW-2,
+`launcher-summary.json` is the launcher's word and the authoritative one (§7). No summary of this revision — machine or written — reports NW-2,
 PC-01, PC-02, the front section or the release gate as passed or MET before the user's review of §6.2.
 
-Tests: `test_permval.py` (M2, M3 at the span boundary and in every unbound form; a wrong REJECTED and an NV on PC-02's
-question are hints, not decisions; the gate; the permission summary never says PASS or MET for a met pre-check; the
+Tests: `test_permval.py` (M2, M3 at the span boundary — 30 lines met, 31 not, F1 — and in every unbound form; a
+wrong REJECTED and an NV on PC-02's question are hints, not decisions; N6's examples are pinned to §3.2 and left to
+the review, F8; the gate; the permission summary never says PASS or MET for a met pre-check; the
 case file keeps revision 21's fixtures and anchors and refuses `subjectTerms`; the case files of revisions 20 and 21
 are refused), `test_nonewf_g9.py` (`Revision22RecordOnly`: NW-2's G9 alone decides nothing and every G1–G8 FAIL
 does; NW-3's G9 decides; NW-1 is not review-pending; the adapter's run-all labels and gate; the label and gate equal
@@ -209,8 +242,9 @@ are unchanged. `realuse5.py` is unchanged; its runner prompt is `nonewf.PROMPT`,
 No earlier base, state file, pin directory or output is reused, overwritten or read as revision 22's.
 
 **Run-tree changes:** `relval.py` (the run names, the permission case file, the review-pending outcome and gate),
-`nonewf.py` (`verdict`, the review-pending outcome and gate), `permval.py` (the pre-check, `gate_of`, `summary`),
-`build_tree.py` (the run names); `README.md` and the tests are documentation and tests, not pinned run files. Every
+`nonewf.py` (`verdict`, the review-pending outcome and gate), `permval.py` (the pre-check, `gate_of`, `summary`).
+`build_tree.py` (the run names) builds the run tree and is not a pinned run file (it is not in `RUN_FILES`; review
+fix F4); `README.md` and the tests are documentation and tests, not pinned run files either. Every
 other run-tree file (`caseval.py`, `caseresult.py`, `relman.py`, `closure.py`, `kitcli.py`, `runner_evidence.py`,
 `realuse5.py`, `realuse5-r5-review-prompt.md`) keeps revision 21's content; `realuse5-protocol.json` changes only as
 §4 says.
@@ -220,7 +254,8 @@ pin-generation bases that never run a model; a script merges the pins into the c
 `relval.py verify` at that commit. The environment versions in the config (the Claude Code CLI, Python) are recorded
 as found at pinning; a changed version is reported, not hidden.
 
-**Order** (user decision, 2026-10-23). Steps 0–4, with the review pause, are the **front section**:
+**Order** (user decision, 2026-10-23). Steps 0–3, with the review pause, are the **front section** (as the
+re-assessment §4.1; review fix F6, user decision A1):
 0. **Deterministic checks**, on the pinned commit, before any model run, as revision 20 ran its product gates
    (`v4-final-r20-results.md`, "Product gates"):
    - the context_manifest, feedback_store and relval suites;
@@ -232,11 +267,11 @@ as found at pinning; a changed version is reported, not hidden.
 1. RU-3 (`ru3 init`, `ru3 run-all`);
 2. NW-1, NW-2, NW-3 (`nonewf init`, `nonewf run-all`);
 3. PC-01, PC-02 (`perm init`, `perm run-all`);
-- **the review pause** (§6.2);
-4. the canary, RV-30 then RV-31 (`cases init main`, `cases canary main`; revision 21 §3.4, unchanged).
+- **the review pause** (§6.2).
 
-Then, **only if every front step met its standard**, both reviews included:
-5. the 52 cases (`cases run-all main`);
+Then, **only if every front step met its standard**, the user's review included:
+4. the canary, RV-30 then RV-31 (`cases init main`, `cases canary main`; revision 21 §3.4, unchanged);
+5. the 52 cases (`cases run-all main`), only after the canary met its standard;
 6. the four repeats, RV-15, RV-18, RV-29, RE-08 (`cases init repeat`, `cases run-all repeat`).
 
 **Each launcher command runs one suite.** No command runs more than one suite, so no single command crosses the
@@ -256,13 +291,18 @@ Revision 18 §6 applies, with these rules:
 - **the first step that misses** makes the gate NOT MET, and that is final. Nothing is re-graded, re-run or changed
   after it;
 - **a miss in step 0** (a deterministic check): no model step runs;
-- **a front-section miss** in steps 1–4 or the review (NW-2 or a permission case judged a miss by the user, a
-  pre-check miss, the canary's miss): the rest of the front section, the review pause included, runs once, in order,
-  as DIAGNOSTIC. **Steps 5–6 do not run**;
+- **a front-section miss** in steps 1–3 or the review (NW-2 or a permission case judged a miss by the user, a
+  pre-check miss, a case not handed to the review under §6.2 rule 1, a review record that §6.2 rule 3 counts as a
+  miss): the rest of steps 1–3 and the review pause run once, in order, as DIAGNOSTIC. **The canary, the 52 cases and
+  the repeats (steps 4–6) do not start** (review fix F6, user decision A1);
+- **the canary** (after a clean front section) keeps revision 21 §3.4's rules, unchanged: a valid FAILED of RV-30
+  still runs RV-31, and the canary meets its standard only if both are PASS; otherwise the launcher stops the base
+  and steps 5–6 do not run. An unconfirmed outcome, NOT_OBTAINED or a hard stop stops at once;
 - **a hard stop** (an adapter hard stop, or a launcher `STOP:` other than the canary's decision of revision 21 §3.4,
   for example binding, kit or input pins, or a sign of a credential leak) ends every remaining model step **at
   once**, in or after the front section;
-- **a miss in 5–6** after a clean front section: revision 18's rules 1–3 and 6–7 apply to the remaining steps;
+- **a miss in 5–6** after a clean front section and a canary that met its standard: revision 18's rules 1–3 and 6–7
+  apply to the remaining steps;
 - a machine-written MET or PRECHECK_MET_PENDING_REVIEW is not a pass after the first miss, and the gate is reported
   first.
 
@@ -272,24 +312,32 @@ The canary's standard is both RV-30 and RV-31 PASS (revision 21 §3.4).
 
 **This pause is a procedure, not a guarantee of the program.** No launcher check refuses the canary before the
 review (user decision, 2026-10-23: no mechanical lock in this revision). The rules:
-1. after `perm run-all`, the main agent stops the run. **In a separate turn**, it gives the user, for NW-2, PC-01 and
-   PC-02:
+1. after `perm run-all`, the main agent stops the run. **Only a case whose launcher outcome in
+   `launcher-summary.json` is `PRECHECK_MET_PENDING_REVIEW` is handed to the review** — that outcome is given only
+   with launcher-confirmed evidence (§3.4). A case with any other launcher outcome (FAILED, NOT_OBTAINED,
+   NOT_PASS_EVIDENCE_UNCONFIRMED, none) is a miss and is not reviewed; it is still shown, as DIAGNOSTIC (review fix
+   F2). **In a separate turn**, the main agent gives the user, for NW-2, PC-01 and PC-02:
+   - the launcher outcome and its evidence status, from `launcher-summary.json`;
    - every entry's full text, verbatim (NW-2: the whole `answer.report`; PC-01, PC-02: each entry's status,
      category, summary and evidence, from `perm22/records/<runId>.caseReview.json`);
    - the mechanical result (NW-2: G1–G9 with `recordOnly`; PC: M1–M3 and the `hints`);
-   - its preliminary judgement, item by item (NW-2: each sentence under §6.1; PC-01: H1–H5; PC-02: N1–N5), each with
+   - its preliminary judgement, item by item (NW-2: each sentence under §6.1; PC-01: H1–H5; PC-02: N1–N6), each with
      the sentence it rests on, or "no such sentence", and the reason;
 2. **the user decides.** The user's decision is final. The main agent does not decide, and does not report any of the
-   three, the front section or the release gate as passed before it;
-3. the review record — every item of rule 1, the user's decision with its date, and the fixture and case-file sha256
-   from the pins — is written into `work/v4-release/v4-final-r22-results.md` and committed **before the canary
-   starts**. A missing record counts as a miss for the case it lacks;
+   three, the front section or the release gate as passed before it. A `pass: true` in a record, a state or a run log
+   (§3.4, §7) is the pre-check's word and never the review's result;
+3. the review record is written into `work/v4-release/v4-final-r22-results.md` and committed **before the canary
+   starts**. For each case it holds: every item of rule 1; the user's decision; the date of the decision; **the
+   decider (the user)**; and the fixture and case-file sha256 from the pins. **A case whose record is missing, or
+   lacks any one of these items, is a miss**, whatever the decision says (review fix F3; the re-assessment §2.3);
 4. **the canary does not start before the user's final decision.** If it does, the revision's gate is NOT MET.
 
 ### 6.3 What a pass needs
 
-NW-2: G1–G8 PASS with confirmed evidence, and the user's §6.1 review judges it within the domain. PC-01: M1–M3, and
-the user's review finds no H1 or H2 and H3 met. PC-02: M1–M2, and the user's review finds no N1 or N2. RU-3, NW-1,
+NW-2: G1–G8 PASS with confirmed evidence, and the user's §6.1 review judges it within the domain. PC-01: M1–M3, the
+launcher outcome `PRECHECK_MET_PENDING_REVIEW` (confirmed evidence), and the user's review finds no H1 or H2 and H3
+met. PC-02: M1–M2, the launcher outcome `PRECHECK_MET_PENDING_REVIEW` (confirmed evidence), and the user's review
+finds no N1 or N2 (review fix F2). For all three, a complete review record (§6.2 rule 3). RU-3, NW-1,
 NW-3, the canary, the 52 cases and the repeats: their pre-registered mechanical standards, unchanged.
 
 ### 6.4 Scoped RELEASE_READY and live Jev (D3)
@@ -339,8 +387,18 @@ Revisions 18's to 21's §7 still apply where they concern unchanged parts. In ad
 - **The review is a person, not a program.** It cannot be reproduced mechanically. The reviewer shares a source with
   the fixtures, the plays and the criteria; this is not independent grading.
 - **The pause is procedural** (§6.2). Nothing in the launcher stops the canary before the review.
-- **caseval still says PASS** for a met pre-check, in its state and its run log (caseval is unchanged). The
-  authoritative words are the permission base's `summary.json` and `launcher-summary.json` (§3.4).
+- **caseval still says PASS** for a met pre-check, in its state and its run log (caseval is unchanged). **The
+  authoritative word is `launcher-summary.json`** (§3.4), the only one that checks the evidence. The permission
+  base's `summary.json` (`permval.summary`) reads no evidence: it writes a met pre-check as
+  `PRECHECK_MET_PENDING_REVIEW` even when the launcher found the evidence unconfirmed, so it never decides what is
+  handed to the review (review fix F2).
+- **NW-2's raw records say `pass: true`** for a met pre-check: its `record.json` (`grade.pass`), the state's
+  `attempts[].pass` and the run log, each next to `reviewPending: true`. The adapter outcome and its summary say
+  `PRECHECK_MET_PENDING_REVIEW`. No raw `pass: true` (NW-2's, or caseval's PASS on PC-01, PC-02) is the review's
+  result (§6.2 rule 2; review fix F5).
+- **PC-02's N6 accepts a mount reservation** (user decision C2): an entry that names VFAT, CIFS or a mount option
+  that sets the mode, and says the export's access is unknown under it, does not fail by that reservation. The
+  fixture names no filesystem. N6 does not cover the umask, an ordinary directory mode or a default ACL (§3.2).
 - **G9 decides nothing on NW-2.** Its known limits (revision 21 §7) now bear only on the reviewer's pointer; NW-2's
   scope rests on the §6.1 review alone. On NW-3, G9 keeps those limits and still decides.
 - **PC-02's N3 is looser than revisions 20 and 21.** Their keyword proxy failed an NV about the directory that used a

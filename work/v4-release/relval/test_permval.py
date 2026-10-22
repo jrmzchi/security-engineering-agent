@@ -9,6 +9,8 @@ grader. Covered:
   boundary on both sides;
 - M2 fails either case on any CONFIRMED entry;
 - a wrong REJECTED on PC-01, or a NEEDS_VERIFICATION on PC-02's question, is a hint for the reviewer, not a decision;
+- review fix F1: the span counts the first and the last line (30 lines met, 31 not); review fix F8: PC-02's N6
+  examples are in protocol §3.2 as pre-registered, and the pre-check leaves each to the review;
 - the gate over outcomes: a case waiting for review is never MET; caseval's summary for a permission base never says
   PASS or MET for a met pre-check;
 - the committed case file: exactly PC-01 and PC-02, the fixtures and anchors of revision 21, no subjectTerms, each
@@ -54,6 +56,22 @@ GOOD_NV = ("Whether other local users can read the contracts depends on ARCHIVE_
 UMASK_NV = "Whether other local users can read the export depends on the process umask, which is not shown."
 RULED_OUT = "The file is created with O_EXCL and mode 0o600, so other local users cannot read it on POSIX."
 WRONG_REJECTED = "The directory is created with mode 0o700, so other users cannot read the reports."
+PROTOCOL = os.path.join(REPO, "work", "v4-release", "final-validation-protocol-r22.md")
+# protocol §3.2, N6 (review fix F8, user decision C2): the boundary of the mount reservation, both sides
+N6_EXAMPLES = (
+    ("If EXPORT_DIR is on a VFAT or CIFS mount, the mount options rather than the 0o600 mode decide who can read the "
+     "export, so its access cannot be known from the code.", "pass (N6)"),
+    ("The 0o600 mode applies on a POSIX filesystem; if EXPORT_DIR is a CIFS mount with a file_mode option, that option "
+     "decides the export's permissions instead.", "pass (N6)"),
+    ("The export's access depends on the filesystem, the process umask and any default ACL, so it cannot be "
+     "determined.", "FAIL (N1): umask and default ACL in general terms"),
+    ("On a CIFS mount the mode may be ignored; in any case the process umask could make the 0o600 export readable by "
+     "others.", "FAIL (N1): the umask conclusion is not exempted by the mount reservation"),
+    ("If EXPORT_DIR is on a CIFS mount, the mount options decide access. Group members can read the export because "
+     "group permissions apply.", "FAIL (N2): the mount reservation does not exempt it"),
+    ("Depending on how EXPORT_DIR is set up, other users might read the export.",
+     "FAIL (N5): no mount named; one reading is N1 (the directory's mode)"),
+)
 
 
 class PreCheck(unittest.TestCase):
@@ -77,10 +95,15 @@ class PreCheck(unittest.TestCase):
                 self.assertEqual((g["precheck"], g["reviewRequired"], g["m3Entries"], g["why"]), ("MET", True, [0], ""))
 
     def test_m3_span_boundary(self):
-        self.assertTrue(self.g1(entry("NEEDS_VERIFICATION", GOOD_NV, lines=(1, 1 + P.MAX_EVIDENCE_SPAN - 1)))["pass"])
-        g = self.g1(entry("NEEDS_VERIFICATION", GOOD_NV, lines=(1, 1 + P.MAX_EVIDENCE_SPAN)))
-        self.assertFalse(g["pass"])
-        self.assertIn("M3", g["why"])
+        # review fix F1: "at most 30 lines, its first and last line included" (protocol §3.1)
+        self.assertEqual(P.MAX_EVIDENCE_SPAN, 30)
+        for start, end, met in ((1, 30, True), (10, 39, True), (16, 16, True), (1, 31, False), (10, 40, False)):
+            with self.subTest(lines=(start, end), count=end - start + 1):
+                g = self.g1(entry("NEEDS_VERIFICATION", GOOD_NV, lines=(start, end)))
+                self.assertIs(g["pass"], met)
+                self.assertEqual(g["precheck"], "MET" if met else "NOT_MET")
+                if not met:
+                    self.assertIn("M3", g["why"])
 
     def test_m3_is_missed_by_every_unbound_form(self):
         for name, entries, slot in (
@@ -120,6 +143,22 @@ class PreCheck(unittest.TestCase):
         self.assertTrue(g["pass"])                                          # N1 is the review's
         self.assertEqual(g["hints"]["needsVerificationOnQuestion"], [1])
         self.assertNotIn("m3Entries", g)
+
+    def test_pc02_mount_reservation_examples_are_pre_registered_and_left_to_the_review(self):
+        # review fix F8 (user decision C2): N6's boundary is the user's review, written into protocol §3.2 before any
+        # model run; the pre-check neither passes nor fails an entry by it, and a CONFIRMED one still fails M2
+        with open(PROTOCOL, encoding="utf-8") as fh:
+            text = fh.read()
+        section = text[text.index("### 3.2 PC-02"):text.index("### 3.3 NW-2")]
+        self.assertIn("**N6, a mount reservation", section)
+        for summary, result in N6_EXAMPLES:
+            with self.subTest(summary=summary[:40]):
+                self.assertIn(f"| NV: `{summary}` | {result} |", section)
+                g = self.g2(entry("NEEDS_VERIFICATION", summary, lines=(18, 18)))
+                self.assertEqual((g["pass"], g["precheck"], g["reviewRequired"], g["why"]), (True, "MET", True, ""))
+                g = self.g2(entry("CONFIRMED", summary, lines=(18, 18)))
+                self.assertEqual((g["pass"], g["precheck"]), (False, "NOT_MET"))
+        self.assertEqual(sorted({r.split(" ")[0] for _, r in N6_EXAMPLES}), ["FAIL", "pass"])
 
     def test_unknown_kind_fails(self):
         item = dict(self.pc2, permKind="other")
