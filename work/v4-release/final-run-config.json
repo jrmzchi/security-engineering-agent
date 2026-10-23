@@ -105,9 +105,9 @@
   },
   "version": "3.13.15 (tags/v3.13.15:4061bc4, Aug  5 2026, 13:05:39) [MSC v.1944 64 bit (AMD64)]"
  },
- "kitSha256": "ee25e51390086d3e58ea15a1a5fca928af238ab13b017eac795ae329799c629d",
+ "kitSha256": "23697aeda58cf3d7dda49ac1fd62cb2c421ea52b292787967b9bba8e5354dc17",
  "nonewf": {
-  "base": "nonewf20",
+  "base": "nonewf22",
   "casesSha256": "f15e8388eec6d71c09421e527debadf0b07eef06e7bcb27a9dfa33d524b96f6d",
   "targetDigests": {
    "NW-1": "1d7bc9472c1070666a6925c243683fa43c546a2b31ae32ac668bc150e6777b15",
@@ -115,27 +115,27 @@
    "NW-3": "53fdbd9cd842f630197da17bf728c6383019b83a632c9ec7d1d5e207d1173369"
   }
  },
- "note": "V4 final validation run config (revision 20). Pins only; no local paths.",
+ "note": "V4 final validation run config (revision 22). Pins only; no local paths.",
  "perm": {
-  "base": "perm20",
-  "cases": "tests/validation/v4-r20-permission-cases.json",
-  "casesSha256": "54e38a2675e2e1415fc43e55de6b00ea878189dfbd78f87cf1b140194b0fbb3a",
+  "base": "perm22",
+  "cases": "tests/validation/v4-r22-permission-cases.json",
+  "casesSha256": "d0aedfa434ce169a3435022e9ff00535764953b5c4478045971b462513cfe7fe",
   "inputPins": {
-   "PC-01": "6fa0ff21e9c7ff3488d57fbe1ade35c5f2dbe0d8d9aedd7696a30a9feb992008",
+   "PC-01": "0e4bbbf4fdc5826a1dbb166d8b4a96da439bcb58a377a65263a3a52ac6c003d8",
    "PC-02": "555b70d526ae002af33ebd0a8cdca0279f8ef46612cf17017338b0aa33bd217d"
   }
  },
- "productCommitAtPinning": "41f26e83a7882328b28b2fb560256afd7882ca1b",
+ "productCommitAtPinning": "38e989e42f0dbc1ca68aae41dcda187f301bf863",
  "roles": {
   "main": {
-   "base": "final20",
+   "base": "final22",
    "canary": [
     "RV-30",
     "RV-31"
    ]
   },
   "repeat": {
-   "base": "repeat20",
+   "base": "repeat22",
    "only": [
     "RV-15",
     "RV-18",
@@ -145,8 +145,8 @@
   }
  },
  "ru3": {
-  "base": "realuse20",
-  "protocolSha256": "b550e7447fedb54cd2dd4fff02f097a46bc658d7441c6c94644f6596c6a3e59f",
+  "base": "realuse22",
+  "protocolSha256": "7e7dba2b7865d3c324b3472cb3e043efb277464609f983dcf1ccf8ddbf912dc4",
   "reviewPromptSha256": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
   "targetDigests": {
    "RU-3": "f6be79fe6bf35255e42b721813c29cd321adedc1129d8a7908e484d9ced900f9"
@@ -207,18 +207,18 @@
   "planCommit": "72dadd134128124f48c3180159362e38d8bb0888",
   "run": {
    "caseresult.py": "42eb03657c6b4dd8a4b59ecff9b27558df892baa0798a3871312efcc97033b00",
-   "caseval.py": "15e0dbb14b3ce953311c8132d4895d0b95327dc6fa65b8a2542684081ca6dea2",
+   "caseval.py": "ddd1133c4b7a5e8016a58bcc1b683f5c69fc4f7e36e889729fd0612ed35e6a4a",
    "closure.py": "2db925de86be2f703b4f7fea80d6c86c155f6315793fe5dff036aa37197e4e4d",
    "kitcli.py": "6a631f8b89740d88b6b6e7d8d5e1e52220fe8731a0950a0dc41dedb6e0e5d70a",
-   "nonewf.py": "b0c0ec1040e009520f53a399f97ff1890184bc132a70af14e677ce6b0687a99d",
-   "permval.py": "314793e430edd49c2609c299701dbdee655ef496c0c7e179f3f9b26c929ff721",
-   "realuse5-protocol.json": "b550e7447fedb54cd2dd4fff02f097a46bc658d7441c6c94644f6596c6a3e59f",
+   "nonewf.py": "4d543cb6ff3cb64767221be13f4feb2512d4acdbcddf01972cde305dfc21a87e",
+   "permval.py": "a132835a5f2038812ee6eddf08b4aed2dcaa877064b6004e8a6bbc215de56860",
+   "realuse5-protocol.json": "7e7dba2b7865d3c324b3472cb3e043efb277464609f983dcf1ccf8ddbf912dc4",
    "realuse5-r5-review-prompt.md": "212e51ec1630fb7e7b01c6ec7b90bee0f698d3b63a604f8f57cae0862d2cb62a",
    "realuse5.py": "f7449521dea6174aa7887db8ccd10c55817fe0a7d9bd9314f4c94aaa7708e172",
    "relman.py": "e6d155e898d9104bda4123d73ee39a6ed468364b73334ca801f3b0b5f4de642a",
-   "relval.py": "1220d2a9cd6ca3d5e9a9962674f99e000ac18d08b67461afca4fed1c32369cf1",
+   "relval.py": "0e94ee97d0ecd7ab35c57cd21e36a6533759a8209be883eb322a5ec1702bb30b",
    "runner_evidence.py": "cd32952f1fd63b560281405dfe1ca13ba7863c73726e0b4fbed3f27d1570894c"
   }
  },
- "version": "v4-final-run-config/6"
+ "version": "v4-final-run-config/8"
 }
