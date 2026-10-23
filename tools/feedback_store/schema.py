@@ -426,7 +426,7 @@ def new_rejection_record(
     if validated_by not in VALIDATED_BY_VALUES:
         raise SchemaError(
             f"lastValidation.validatedBy must be one of {VALIDATED_BY_VALUES}, got {validated_by!r} "
-            "-- Jev is never a valid value here (v4-design.md section 5's permission boundary)"
+            "-- Jev is never a valid value here (Jev never decides findings: README.md's \"V4 components\")"
         )
     _validate_last_validation_fields(last_validation)
 

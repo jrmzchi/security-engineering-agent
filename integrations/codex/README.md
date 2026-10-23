@@ -4,8 +4,10 @@ Codex needs no files beyond the repository root. It reads `AGENTS.md`
 automatically, which points to `skills/`, `plays/`, and `references/` —
 the same portable content every other agent uses. There is nothing
 Codex-specific to install here; this file exists so the `integrations/`
-directory documents both supported agents symmetrically (see
-`integrations/claude/README.md` for the other one).
+directory documents both agents the kit is designed for (see
+`integrations/claude/README.md` for the other one). Codex is an
+unvalidated entry point: this release's validation covers only the
+Claude Code CLI (see `README.md`'s "Release status").
 
 ## Things worth knowing when running this kit under Codex
 

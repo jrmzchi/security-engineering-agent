@@ -173,8 +173,10 @@ full procedure.
 — the first place this kit's OWN operation (not a target repository
 under review) depends on executable code beyond
 `scripts/*/consistency-check.*`. It implements the deterministic logic
-named in `work/v4-planning/context-manifest-schema.md` and
-`work/v4-planning/v4-design.md`: the DEEP domain-applicability
+named in the design records `work/v4-planning/context-manifest-schema.md`
+and `work/v4-planning/v4-design.md` (in the source repository and not
+exported with the kit; see "Planning references in comments" below):
+the DEEP domain-applicability
 algorithm (`domains.py`, section 3a), the Group 3 Scope coverage check
 (`scope_coverage.py`, the Group 3 Scope coverage check),
 the manifest schema/validator (`schema.py`/`validator.py`), the merged
@@ -239,8 +241,8 @@ jev_client.py  [V4 Batch 2] transport only -- standard-library POST to
                see its docstring), no automatic retry; typed results, never
                raises, never exposes the token
 jev_adapter.py [V4 Batch 2] the typed Choice/Score/Noul questions Jev
-               is asked (only the surface v4-design.md section 4.2 lets
-               it influence) and the strict response -> candidate parse
+               is asked (only the surface README.md's "V4 components"
+               Jev bullet lets it influence) and the strict response -> candidate parse
 redaction.py   [V4 Batch 2] outbound request gate (keys and values,
                all depths) using ../secret_heuristic.py -- a hit means
                the request is never sent
@@ -300,10 +302,11 @@ long paths enabled); and any of these paths that cannot be inspected.
 `tools/feedback_store/` is a second, standard-library-only Python 3
 package, deliberately separate from `tools/context_manifest/` (it has
 zero import dependency on it — see `tools/feedback_store/tests/test_negative_control.py`'s
-import-graph check) implementing
+import-graph check) implementing the design records
 `work/v4-planning/context-manifest-schema.md` sections 4/5/5.1/5.2 and
 `work/v4-planning/v4-design.md` section 3's four named Adaptive
-Project Security Intelligence mechanisms against a new,
+Project Security Intelligence mechanisms (in the source repository and
+not exported with the kit) against a new,
 separate-from-baseline/attack-surface `.security/feedback.json` store:
 
 ```text
@@ -361,9 +364,9 @@ attribution.py  the four-layer (routing/attack_surface/cross_file_flow/
 No Jev runtime call exists anywhere in this package (matching
 `tools/context_manifest/`'s own Batch 0 guarantee) --
 `schema.VALIDATED_BY_VALUES` does not include "jev" as a legal
-`lastValidation.validatedBy` value, enforcing
-`work/v4-planning/v4-design.md` section 5's permission boundary at the
-schema level, not just in prose.
+`lastValidation.validatedBy` value, enforcing Jev's permission boundary
+(`README.md`'s "V4 components", the Jev bullet: Jev never decides
+findings) at the schema level, not just in prose.
 
 Tests: `python -m unittest discover -s tools/feedback_store/tests -t .`
 (same `-t .` requirement as `tools/context_manifest/tests`). Includes
@@ -377,13 +380,16 @@ root-cause-layer fixtures, and an explicit mutation suite.
 ## Planning references in comments
 
 Docstrings and comments in `tools/context_manifest/` and
-`tools/feedback_store/` (and their tests) sometimes cite V4 planning
-records by name -- `implementation-batches.md`, `measurement-plan.md`,
-the batch verification logs, and review-round labels. Those records
-are not part of this release; they explain where a rule came from and
-never define current behaviour. The two design specifications the code
-is built from, `work/v4-planning/context-manifest-schema.md` and
-`work/v4-planning/v4-design.md`, are included.
+`tools/feedback_store/` (and their tests), and the module table above,
+sometimes cite V4 planning records by name -- `implementation-batches.md`,
+`measurement-plan.md`, the batch verification logs, and review-round
+labels. Those records are not part of this release; they explain where a
+rule came from and never define current behaviour. The two design
+specifications the code is built from, `work/v4-planning/context-manifest-schema.md`
+and `work/v4-planning/v4-design.md` (often cited by bare file name), are
+in the source repository and not exported with the kit. They are design
+history: where the code, its tests or this kit's Markdown say otherwise,
+those are what the kit does.
 
 ## Adding a tool later
 

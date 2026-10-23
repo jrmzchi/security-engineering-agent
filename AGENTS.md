@@ -1,8 +1,9 @@
 # AGENTS.md
 
-This repository is a portable security engineering kit. It works with any
-AI coding agent that can read Markdown and execute local commands — Codex
-included.
+This repository is a portable security engineering kit. It is designed to
+work with any AI coding agent that can read Markdown and execute local
+commands, Codex included; the release validation covers only the Claude
+Code CLI (see `README.md`'s "Release status").
 
 ## Where things live
 

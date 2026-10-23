@@ -408,8 +408,9 @@ environment variable changes that.
 
 The occurrence-identity and eligibility checks that a reuse would need
 (`tools/feedback_store/identity.py`, and `_evaluate_reuse_conditions()`
-in `eligibility.py`; the schema is in
-`work/v4-planning/context-manifest-schema.md` sections 4/5/5.1/5.2) are
+in `eligibility.py`; their design record is
+`work/v4-planning/context-manifest-schema.md` sections 4/5/5.1/5.2, in
+the source repository and not exported with the kit) are
 kept, with their tests, for a future release. Offering reuse again needs
 a separate trust model in which a record's origin can be verified, and
 an ordinary reviewed change to this play; until then, no procedure of

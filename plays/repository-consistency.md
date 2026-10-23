@@ -69,8 +69,8 @@ SCOPE_COVERAGE     [ADDED in V4] a Group 3 play's ("web-security" /
 **`SCOPE_COVERAGE` is unlike every other category above: every hit is
 a confirmed defect, not a judgment call.** The other four categories
 answer "where might a human need to look"; a `SCOPE_COVERAGE` hit
-means `context-manifest-schema.md` section 3a's DEEP domain-
-applicability algorithm is, right now, either silently missing a Scope
+means the DEEP domain-applicability algorithm
+(`tools/context_manifest/domains.py`) is, right now, either silently missing a Scope
 item it should be checking, or carrying a stale rule for one that no
 longer exists — there is no false-positive reading of this hit the
 way a `STALE_TERM`/`VOCABULARY` hit can have one (see "Interpreting

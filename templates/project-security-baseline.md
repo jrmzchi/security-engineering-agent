@@ -101,9 +101,8 @@ pad the schema with `UNKNOWN` placeholders for facts nobody asked
 about yet.
 
 **`cryptographicOperations`** and **`externallyInvokedTrustedInputOnly`**
-`[ADDED, V4 Batch 0]`: needed by
-`work/v4-planning/context-manifest-schema.md` section 3a's DEEP
-domain-applicability algorithm (`tools/context_manifest/domains.py`) —
+`[ADDED, V4 Batch 0]`: needed by the DEEP domain-applicability
+algorithm (`tools/context_manifest/domains.py`) —
 whether the project performs any cryptographic operation at all
 (informs `data-security`'s Scope items), and whether this component's
 invocation is positively confirmed to originate only from a trusted,

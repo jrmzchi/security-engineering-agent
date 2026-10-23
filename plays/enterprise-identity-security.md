@@ -24,8 +24,9 @@ Missing, invalid or stale identity configuration
 Identity data in logs
 ```
 
-First-version protocols (decided 2026-09-25, `work/v4-planning/v4-design.md`
-section 6):
+First-version protocols (decided 2026-09-25; design record
+`work/v4-planning/v4-design.md` section 6, in the source repository and
+not exported with the kit):
 
 ```text
 OIDC / OAuth 2.0     sign-in through Entra ID or ADFS; JWT bearer tokens

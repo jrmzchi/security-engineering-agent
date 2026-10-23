@@ -4,12 +4,13 @@ Used with `plays/finding-validation.md`'s "Feedback Learning" sections.
 Written to `.security/feedback.json` in the **target repository being
 reviewed** — not to this kit's own repository, and never merged into
 that same repository's `.security/baseline.json` or
-`.security/attack-surface.json`. Full field-level schema, the reuse
-eligibility algorithm, and the acceptance test cases are
-`work/v4-planning/context-manifest-schema.md` sections 4/5/5.1/5.2's —
-this file shows the same shape in its persisted JSON form, produced by
-`tools/feedback_store/schema.py`, never hand-assembled to a different
-shape.
+`.security/attack-surface.json`. The full field-level schema is
+`tools/feedback_store/schema.py`; this file shows the same shape in its
+persisted JSON form, produced by that module, never hand-assembled to a
+different shape. The reuse eligibility algorithm and the acceptance test
+cases were designed in `work/v4-planning/context-manifest-schema.md`
+sections 4/5/5.1/5.2, a design record in the source repository and not
+exported with the kit.
 
 `[V4 final]` **Evidence Reuse is not provided in this release**: no
 review reads a REJECTED record from this file to skip a validation or to

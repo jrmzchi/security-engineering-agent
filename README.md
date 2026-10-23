@@ -6,10 +6,33 @@ security review (after/during implementation), backed by deterministic
 scanners (Semgrep, Gitleaks, OSV-Scanner, Trivy) and an independent
 validation step that aggressively reduces false positives.
 
-It is designed to be used the same way from OpenAI Codex or Claude Code,
-on Windows or macOS, and does not depend on any Claude-specific feature
-(subagents, skills, plugins, hooks) for its core security behavior — those
-are optional accelerators layered on top.
+It is designed to be usable from OpenAI Codex or Claude Code, on Windows
+or macOS, and does not depend on any Claude-specific feature (subagents,
+skills, plugins, hooks) for its core security behavior — those are
+optional accelerators layered on top. The formal validation entry for
+this release is the Claude Code CLI. Codex is an unvalidated entry point,
+and macOS is a platform this release did not validate (see "Release
+status").
+
+## Release status
+
+- **This version is a candidate, pending validation.** It is not
+  released. Its validation runs on the final integration tree under a
+  protocol committed before any model run, and the records go in
+  `work/v4-release/` (in the source repository and not exported with the
+  kit).
+- **The published V4** is `v4-release` at `6536968` (kit `3527fa0b…`).
+  The results recorded for that kit apply to that kit only and are not
+  evidence for this candidate. That kit's bounded real-use check RU-3
+  failed, and the result stands.
+- **Validation scope.** The formal validation entry for this release is
+  the Claude Code CLI. Codex is an unvalidated entry point, and so is any
+  other agent; macOS is a platform this release did not validate. Their
+  setup and usage notes below describe the design, not a validated
+  result.
+- **Not claimed:** any token, cost or speed benefit; any benefit from
+  Jev; validation against a live AD/SSO environment or the live TypeSafe
+  API; stability or generalization from the regression set.
 
 ## What this project does
 
@@ -132,8 +155,9 @@ and Evidence Reuse is not provided at all. Jev has also not been exercised
 against the live TypeSafe API in the release validation: the valid-key and
 refused-key scenarios were not run, and only the paths without a live call
 (no key, the fallbacks) were tested. The design documents in
-`work/v4-planning/` describe hypotheses of that kind; they are design
-records, not release claims.
+`work/v4-planning/` (in the source repository and not exported with the
+kit) describe hypotheses of that kind; they are design records, not
+release claims.
 
 ## Validating this kit
 
@@ -208,16 +232,19 @@ tests/           vulnerable/safe fixtures + validation checks
 
 ## Supported agents
 
-- OpenAI Codex — reads `AGENTS.md`
+- OpenAI Codex — reads `AGENTS.md` (an unvalidated entry point: this
+  release's validation does not cover it)
 - Claude Code — reads `CLAUDE.md`, may optionally use the Claude-native
-  subagents under `integrations/claude/agents/`
+  subagents under `integrations/claude/agents/`; its CLI is this
+  release's formal validation entry
 - Any other agent capable of reading Markdown files and running local
-  commands (the core procedures make no agent-specific assumptions)
+  commands (unvalidated: this release's validation does not cover it; the
+  core procedures make no agent-specific assumptions)
 
 ## Supported operating systems
 
 - Windows (`scripts/windows/*.ps1`)
-- macOS (`scripts/macos/*.sh`)
+- macOS (`scripts/macos/*.sh`) — not validated by this release
 
 ## Supported languages / frameworks (strong support today)
 
@@ -263,7 +290,8 @@ identical across both).
 
 Codex reads `AGENTS.md` at the repository root. No further setup is
 required — point Codex at this repository and it will discover the skills
-and plays on its own.
+and plays on its own. Codex is an unvalidated entry point: this release's
+validation does not cover it (see "Release status").
 
 ## Claude Code setup
 
@@ -373,6 +401,12 @@ clean scan.
 - AI-driven semantic review can still miss vulnerabilities or produce
   findings that need human judgment — treat `NEEDS_VERIFICATION` and LOW
   confidence findings as leads, not conclusions.
+- File and directory permission conclusions (who else can read or write a
+  stored file) follow `plays/file-security.md`: CONFIRMED or REJECTED only
+  when the evidence in scope determines the result, and
+  NEEDS_VERIFICATION when a needed fact (the umask, whether a directory
+  already exists and its permissions, an ACL) is not shown. A conclusion
+  drawn from mode bits holds for POSIX only.
 - Jev assistance is experimental, and Evidence Reuse is not provided (see
   "V4 components"). The secret check on Jev's outbound request is a
   heuristic that misses unrecognized secret shapes. The retained store

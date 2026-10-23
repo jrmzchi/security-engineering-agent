@@ -75,8 +75,8 @@ Final findings
    something that still works, not stall). A manifest that IS built but
    then fails validation is a different situation (see below) — not
    this fallback path. Build one via `producer.build_manifest()` (see
-   `work/v4-planning/context-manifest-schema.md` section 1 for the full
-   shape), passing this step's own review mode/sensitivity/domains as
+   `tools/context_manifest/schema.py` for the full field contract),
+   passing this step's own review mode/sensitivity/domains as
    the `classification` argument (or `baseline_facts` for DEEP, whose
    domain set `tools/context_manifest/domains.py`'s section 3a algorithm
    computes directly — the one genuinely new, code-implemented piece,
@@ -85,7 +85,8 @@ Final findings
    `skills/security-change-detection`'s own reasoning pass for
    TARGETED/QUICK, an architecture-discovery pass for STANDARD). **For
    DEEP specifically** `[FIXED, per a round-5 independent review
-   Major]`: `context-manifest-schema.md` section 3a already required
+   Major]`: the design record (`context-manifest-schema.md`, in the
+   source repository and not exported with the kit) section 3a already required
    this and it was never actually wired — before building
    `baseline_facts`, build or refresh `.security/baseline.json` if it is
    missing or stale (`plays/project-security-baseline.md`'s "When to
@@ -192,7 +193,7 @@ Final findings
    with the caller-adjusted budget is used; lowering the budget is this
    step's own Factors reasoning, never Jev's), and priority order —
    never about findings, exploitability, chains, remediation or the
-   gate (see `work/v4-planning/v4-design.md` section 5); anything else
+   gate (see `README.md`'s "V4 components", the Jev bullet); anything else
    in a Jev response is ignored and reported, never used. Before any
    request, the client refuses every HTTP redirect (a 3xx is a failed
    call, so the token is only ever sent to the fixed API address).
@@ -304,9 +305,10 @@ Final findings
    the manifest carries a `priorityOrder`, investigate in that order;
    `priorityOrder` is advisory only and its absence is not an error —
    fall back to the order `domains` itself lists. `priorityOrder` must
-   never cause a domain listed in `domains` to be skipped entirely (see
-   `work/v4-planning/context-manifest-schema.md` section 1's own note on
-   this field) — this skill has no per-review time/token cap today, so
+   never cause a domain listed in `domains` to be skipped entirely (the
+   design record `work/v4-planning/context-manifest-schema.md`, in the
+   source repository and not exported with the kit, notes this in its
+   section 1) — this skill has no per-review time/token cap today, so
    this constraint is currently a no-op in practice, not yet an active
    truncation risk.
 6. **Potential findings.** Draft findings using `templates/finding.md`.
